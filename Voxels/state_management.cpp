@@ -349,7 +349,7 @@ void loading_state::load_resources() const noexcept
     ctx.ctx_sounds->load(SoundIdentifier::GAME_THEME_SONG_1, "SoundFX/GameThemeSong.ogg", 0.f, 1.f, 98.6f, true);
     ctx.ctx_sounds->load(SoundIdentifier::LOADING_THEME_SONG, "SoundFX/loading.ogg", 0.35f, 1.f, 87.215f, true);
     ctx.ctx_sounds->load(SoundIdentifier::BOINK, "SoundFX/boink.ogg", 0.f, 1.f, 23.035f, false);
-    // The physics arena is ~29 units wide: full volume within 4 units, gentle falloff beyond.
+    // The physics area is ~29 units wide: full volume within 4 units, gentle falloff beyond.
     ctx.ctx_sounds->get(SoundIdentifier::BOINK).set_spatialization(4.0f, 0.5f);
     {
         const auto &configs = ctx.ctx_player->get_configs();
@@ -422,10 +422,6 @@ void editor_state::draw() const noexcept
     if (draw_menu_button())
     {
         // No logner in editor_state , stop drawing menu button
-        if (auto *game = arcade())
-        {
-            game->pause();
-        }
         SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, false);
         request_stack_push(StateIdentifier::MENU);
     }
@@ -475,23 +471,7 @@ bool editor_state::update(const float delta_time, mazes::randomizer &rng) noexce
 
             current_editor_world->init();
             SDL_Log("Editor: World initialized after loading completed\n");
-#if defined(BREAKING_WALLS_DEBUG_DEF)
-            // Debug builds always boot straight into arcade mode.
-            m_arcade_request = 1;
-#endif
         }
-    }
-    if (current_editor_world && m_arcade_request)
-    {
-        if (m_arcade_request == 1)
-        {
-            current_editor_world->begin_arcade(1, rng);
-        }
-        else
-        {
-            current_editor_world->end_arcade();
-        }
-        m_arcade_request = 0;
     }
     if (current_editor_world && active)
     {
@@ -535,13 +515,6 @@ void editor_state::set_mouse_capture(const bool captured) noexcept
 {
     SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, captured);
     get_context().ctx_player->set_active(captured);
-    if (auto *game = arcade())
-    {
-        if (captured)
-            game->resume();
-        else
-            game->pause();
-    }
 }
 
 bool editor_state::handle_event(SDL_Event &event) noexcept
@@ -1080,65 +1053,18 @@ void menu_state::draw_exports_tab() const noexcept
     ImGui::TextWrapped("%s", m_cached_artifacts.empty() ? "No artifacts generated yet." : m_cached_artifacts.substr(0, 512).c_str());
 }
 
-void menu_state::draw_arcade_tab() const noexcept
+void menu_state::draw_physics_tab() const noexcept
 {
     auto *editor = get_stack().peek_state<editor_state *>();
-    auto *game = editor ? editor->arcade() : nullptr;
-    ImGui::TextWrapped("Reach the bottom-right corner of the maze. Moving into a wall breaks it for a penalty; "
-                       "left click (or the trigger) on a nearby block that matches your selected block scores points. "
-                       "Q or a click starts and pauses.");
+    ImGui::TextWrapped("Blocks and spheres are dropped along the maze's solution path, spaced by distance from the start.");
     ImGui::Separator();
-    if (ImGui::Button(game && game->active() ? "Restart Arcade" : "Start Arcade", menu_button_size()) && editor)
+    if (auto *physics_world = editor ? editor->editor() : nullptr)
     {
-        editor->request_arcade(true);
-        SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, true);
-        get_context().ctx_player->set_active(true);
-        request_stack_pop();
-        return;
+        physics_world->draw_physics_controls();
     }
-    if (game && game->active() && ImGui::Button("End Arcade", menu_button_size()))
+    else
     {
-        editor->request_arcade(false);
-    }
-    if (game)
-    {
-        auto &rules = game->rules;
-        ImGui::SliderInt("Wall penalty", &rules.wall_penalty, 0, 100);
-        ImGui::SliderInt("Point block score", &rules.block_points, 1, 200);
-        ImGui::SliderInt("Time bonus / second", &rules.time_bonus_per_second, 0, 20);
-        ImGui::SliderFloat("Time limit (s)", &rules.time_limit, 30.0f, 600.0f);
-    }
-    if (editor)
-    {
-        ImGui::Separator();
-        ImGui::TextUnformatted("Physics");
-        editor->draw_physics_controls();
-    }
-    ImGui::Separator();
-    ImGui::TextUnformatted("High scores");
-    if (auto *db = get_context().ctx_db)
-    {
-        if (ImGui::BeginTable("##scores", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter))
-        {
-            ImGui::TableSetupColumn("Score");
-            ImGui::TableSetupColumn("Level");
-            ImGui::TableSetupColumn("Time");
-            ImGui::TableSetupColumn("Walls");
-            ImGui::TableHeadersRow();
-            for (const auto &entry : db->load_highscores(10))
-            {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::Text("%d", entry.score);
-                ImGui::TableNextColumn();
-                ImGui::Text("%d", entry.level);
-                ImGui::TableNextColumn();
-                ImGui::Text("%.1fs", static_cast<double>(entry.time_ms) / 1000.0);
-                ImGui::TableNextColumn();
-                ImGui::Text("%d", entry.walls);
-            }
-            ImGui::EndTable();
-        }
+        ImGui::TextUnformatted("Physics is unavailable until the world has loaded.");
     }
 }
 
@@ -1159,9 +1085,9 @@ void menu_state::draw_mode_tabs() const noexcept
         draw_camera_tab();
         ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Arcade"))
+    if (ImGui::BeginTabItem("Physics"))
     {
-        draw_arcade_tab();
+        draw_physics_tab();
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Controller"))

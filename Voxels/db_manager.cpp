@@ -21,11 +21,6 @@ namespace
         "   x float not null, y float not null, z float not null, rx float not null, ry float not null"
         ");"
         "create table if not exists settings (key text primary key not null, value text not null);"
-        "create table if not exists highscores ("
-        "    id integer primary key autoincrement,"
-        "    level int not null, score int not null, time_ms int not null, walls int not null,"
-        "    timestamp datetime default current_timestamp"
-        ");"
         "create table if not exists block ("
         "    p int not null, q int not null, x int not null, y int not null, z int not null, w int not null"
         ");"
@@ -434,46 +429,6 @@ db_manager::settings_map db_manager::load_settings()
         }
     }
     m_impl->settings_cache = result;
-    return result;
-}
-
-void db_manager::save_highscore(const highscore_record &record)
-{
-    if (!is_open())
-    {
-        return;
-    }
-    std::lock_guard lock(m_impl->db_mtx);
-    statement stmt;
-    if (stmt.prepare(m_impl->conn, "insert into highscores (level, score, time_ms, walls) values (?, ?, ?, ?);"))
-    {
-        sqlite3_bind_int(stmt.get(), 1, record.level);
-        sqlite3_bind_int(stmt.get(), 2, record.score);
-        sqlite3_bind_int(stmt.get(), 3, record.time_ms);
-        sqlite3_bind_int(stmt.get(), 4, record.walls);
-        stmt.run();
-    }
-}
-
-std::vector<db_manager::highscore_record> db_manager::load_highscores(const int limit)
-{
-    std::vector<highscore_record> result;
-    if (!is_open())
-    {
-        return result;
-    }
-    std::lock_guard lock(m_impl->db_mtx);
-    statement stmt;
-    if (stmt.prepare(m_impl->conn,
-                     "select level, score, time_ms, walls from highscores order by score desc, time_ms asc limit ?;"))
-    {
-        sqlite3_bind_int(stmt.get(), 1, limit);
-        while (sqlite3_step(stmt.get()) == SQLITE_ROW)
-        {
-            result.push_back({sqlite3_column_int(stmt.get(), 0), sqlite3_column_int(stmt.get(), 1),
-                              sqlite3_column_int(stmt.get(), 2), sqlite3_column_int(stmt.get(), 3)});
-        }
-    }
     return result;
 }
 

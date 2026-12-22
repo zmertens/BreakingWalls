@@ -37,11 +37,9 @@ set(CRAFT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/soundfx.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tickerbox.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arcade_game.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/particle_system.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/world.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/world_blocks.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/world_arcade.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/world_workers.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/world_renderer.cpp)
 

@@ -167,6 +167,28 @@ float heightmap::elevation(const int x, const int z) const noexcept
     return contains(x, z) ? data[static_cast<std::size_t>(z) * static_cast<std::size_t>(side) + static_cast<std::size_t>(x)] : 0.0f;
 }
 
+std::array<float, 2> heightmap::maze_to_columns(const float raster_x, const float raster_y) const noexcept
+{
+    if (maze.empty())
+        return {raster_x, raster_y};
+    return {(raster_x + 0.5f) * static_cast<float>(side) / static_cast<float>(maze.width) - 0.5f,
+            (raster_y + 0.5f) * static_cast<float>(side) / static_cast<float>(maze.height) - 0.5f};
+}
+
+std::array<float, 2> maze_field::path_position(const float distance_along) const noexcept
+{
+    if (path.empty())
+        return {0.0f, 0.0f};
+    const float clamped = std::clamp(distance_along, 0.0f, static_cast<float>(path.size() - 1));
+    const auto lower = static_cast<std::size_t>(clamped);
+    const auto upper = std::min(lower + 1, path.size() - 1);
+    const float t = clamped - static_cast<float>(lower);
+    const auto at = [&](const std::size_t i)
+    { return std::array<float, 2>{static_cast<float>(path[i] % width), static_cast<float>(path[i] / width)}; };
+    const auto a = at(lower), b = at(upper);
+    return {std::lerp(a[0], b[0], t), std::lerp(a[1], b[1], t)};
+}
+
 int heightmap::column_height(const int x, const int z) const noexcept
 {
     return 1 + static_cast<int>(elevation(x, z) * static_cast<float>(max_height - 1));
@@ -182,9 +204,8 @@ const heightmap_material &heightmap::material_for(const float elevation) noexcep
     return HEIGHTMAP_MATERIALS.back();
 }
 
-std::filesystem::path write_maze_image(const mazes::configurator &config, const int side)
+maze_field make_maze_field(const mazes::configurator &config)
 {
-    namespace fs = std::filesystem;
     const auto app = mazes::runtime_app::instance();
     if (!app)
     {
@@ -207,20 +228,57 @@ std::filesystem::path write_maze_image(const mazes::configurator &config, const 
         return {};
     }
 
-    const int width = static_cast<int>(topo->columns) * 2 + 1;
-    const int height = static_cast<int>(topo->rows) * 2 + 1;
-    auto walls = topo->walls;
-    const auto open = [&](const int x, const int y)
-    { walls[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = 0u; };
+    maze_field field;
+    field.width = static_cast<int>(topo->columns) * 2 + 1;
+    field.height = static_cast<int>(topo->rows) * 2 + 1;
+    field.walls = topo->walls;
+    const auto cell_index = [&](const int x, const int y)
+    { return static_cast<std::size_t>(y) * static_cast<std::size_t>(field.width) + static_cast<std::size_t>(x); };
     for (unsigned int row = 0; row < topo->rows; ++row)
     {
         for (unsigned int col = 0; col < topo->columns; ++col)
+            field.walls[cell_index(static_cast<int>(col) * 2 + 1, static_cast<int>(row) * 2 + 1)] = 0u;
+    }
+
+    // Breadth-first distances from the first cell, remembering parents to recover the longest path.
+    field.distance.assign(field.walls.size(), -1);
+    std::vector<int> parent(field.walls.size(), -1);
+    std::deque<std::pair<int, int>> queue;
+    int farthest = static_cast<int>(cell_index(1, 1));
+    field.distance[static_cast<std::size_t>(farthest)] = 0;
+    queue.emplace_back(1, 1);
+    while (!queue.empty())
+    {
+        const auto [x, y] = queue.front();
+        queue.pop_front();
+        const auto here = cell_index(x, y);
+        if (field.distance[here] > field.distance[static_cast<std::size_t>(farthest)])
+            farthest = static_cast<int>(here);
+        for (const auto [dx, dy] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}})
         {
-            const int x = static_cast<int>(col) * 2 + 1;
-            const int y = static_cast<int>(row) * 2 + 1;
-            open(x, y);
+            const int nx = x + dx, ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= field.width || ny >= field.height || field.walls[cell_index(nx, ny)] != 0u ||
+                field.distance[cell_index(nx, ny)] >= 0)
+                continue;
+            field.distance[cell_index(nx, ny)] = field.distance[here] + 1;
+            parent[cell_index(nx, ny)] = static_cast<int>(here);
+            queue.emplace_back(nx, ny);
         }
     }
+    field.max_distance = field.distance[static_cast<std::size_t>(farthest)];
+    for (int at = farthest; at >= 0; at = parent[static_cast<std::size_t>(at)])
+        field.path.push_back(at);
+    std::ranges::reverse(field.path);
+    return field;
+}
+
+std::filesystem::path write_maze_image(const maze_field &maze, const int side)
+{
+    namespace fs = std::filesystem;
+    thread_local mazes::randomizer rng{};
+    const int width = maze.width;
+    const int height = maze.height;
+    const auto &walls = maze.walls;
 
     std::error_code ec;
     const auto directory = fs::temp_directory_path(ec) / "breakingwalls_maze";
@@ -309,11 +367,17 @@ heightmap generate_heightmap(const heightmap_params &params)
     std::vector<float> decoded;
     if (params.apply_maze)
     {
-        const auto image = write_maze_image(params.maze, map.side);
-        if (!image.empty())
-            decoded = decode_maze_image(image, map.side);
+        auto field = make_maze_field(params.maze);
+        if (!field.empty())
+        {
+            const auto image = write_maze_image(field, map.side);
+            if (!image.empty())
+                decoded = decode_maze_image(image, map.side);
+        }
         if (decoded.empty())
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Maze heightmap unavailable; using noise instead\n");
+        else
+            map.maze = std::move(field);
     }
 
     const float offset = static_cast<float>(params.seed) * 37.13f;

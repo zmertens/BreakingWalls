@@ -120,13 +120,13 @@ void world::_set_block(const int p, int q, int x, int y, int z, const int w, con
         {
             if (dirty)
                 dirty_chunk(c);
-            if (world_db && !arena_active.load())
+            if (world_db)
                 world_db->insert_block(p, q, x, y, z, w);
         }
     }
     else
     {
-        if (world_db && !arena_active.load())
+        if (world_db)
             world_db->insert_block(p, q, x, y, z, w);
     }
     if (w == 0 && chunked(static_cast<float>(x)) == p && chunked(static_cast<float>(z)) == q)

@@ -32,6 +32,26 @@ inline constexpr std::array<heightmap_material, 4> HEIGHTMAP_MATERIALS{{
     {"snow", 1.01f, 9, {0.95f, 0.96f, 1.00f}, 32.0f},
 }};
 
+/// Maze layout rasterised at (2 * columns + 1) x (2 * rows + 1), with breadth-first distances from the start cell.
+struct maze_field
+{
+    int width{0};
+    int height{0};
+    int max_distance{0};
+    std::vector<std::uint8_t> walls; // 255 = wall
+    std::vector<int> distance;       // steps from the start cell; -1 for walls
+    std::vector<int> path;           // raster indices from the start to the farthest cell, distance 0..max_distance
+
+    [[nodiscard]] bool empty() const noexcept { return path.empty(); }
+    [[nodiscard]] bool is_wall(int x, int y) const noexcept
+    {
+        return x < 0 || y < 0 || x >= width || y >= height || walls[static_cast<std::size_t>(y) * width + x] != 0u;
+    }
+    /// Raster position (cell units) at a fractional distance along the solution path, linearly interpolated
+    /// between the two path cells that bracket it.
+    [[nodiscard]] std::array<float, 2> path_position(float distance_along) const noexcept;
+};
+
 /// A constrained (island style) square height field. Elevation is normalized to [0, 1].
 struct heightmap
 {
@@ -42,12 +62,15 @@ struct heightmap
     int side{0};
     int max_height{32};
     std::vector<float> data;
+    maze_field maze; // empty unless the map was generated from a maze
 
     [[nodiscard]] bool contains(int x, int z) const noexcept { return x >= 0 && z >= 0 && x < side && z < side; }
     [[nodiscard]] float elevation(int x, int z) const noexcept;
     /// Number of solid voxels in the column (at least one inside the map).
     [[nodiscard]] int column_height(int x, int z) const noexcept;
     [[nodiscard]] static const heightmap_material &material_for(float elevation) noexcept;
+    /// Column-space centre of a (fractional) maze raster position; the raster is stretched over the whole map.
+    [[nodiscard]] std::array<float, 2> maze_to_columns(float raster_x, float raster_y) const noexcept;
 };
 
 struct heightmap_params
@@ -63,8 +86,11 @@ struct heightmap_params
     mazes::configurator maze{};
 };
 
+/// Generates a maze with MazeBuilder and computes its distance field; empty on failure.
+[[nodiscard]] maze_field make_maze_field(const mazes::configurator &maze);
+
 /// Writes a grayscale (PGM) maze image under the system temp directory; walls are white.
-[[nodiscard]] std::filesystem::path write_maze_image(const mazes::configurator &maze, int side);
+[[nodiscard]] std::filesystem::path write_maze_image(const maze_field &maze, int side);
 
 /// Reads a maze image back into elevations using gradient descent on a smoothness-regularized energy,
 /// E(h) = 1/2 sum (h - pixel)^2 + lambda/2 sum |grad h|^2.

@@ -623,11 +623,6 @@ void player::initialize_actions()
     player_commands[PlayerAction::MOVE_AUTO].action = derived_action<player>(
         [](player &p, const float dt, mazes::randomizer &rng)
         {
-            if (p.current_world && p.current_world->arcade.active())
-            {
-                p.current_world->arcade_primary_action(rng);
-                return;
-            }
             p.configs.is_auto_running(!p.configs.is_auto_running());
         });
 
@@ -762,14 +757,6 @@ void player::on_light() const noexcept
 
 void player::on_left_click() const noexcept
 {
-    if (current_world->arcade.active())
-    {
-        if (current_world->arcade_collect())
-        {
-            rumble(0.2f, 0.5f, 80);
-        }
-        return;
-    }
     const position *s = &this->pos;
     int hx, hy, hz;
     if (const auto hw = current_world->hit_test(0, s->x, s->y, s->z, s->rx, s->ry, &hx, &hy, &hz);
@@ -791,10 +778,6 @@ void player::on_left_click() const noexcept
 
 void player::on_right_click() const noexcept
 {
-    if (current_world->arcade.active())
-    {
-        return;
-    }
     const position *s = &this->pos;
     int hx, hy, hz;
     if (const int hw = current_world->hit_test(1, s->x, s->y, s->z, s->rx, s->ry, &hx, &hy, &hz);

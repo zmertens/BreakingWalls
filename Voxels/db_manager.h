@@ -59,17 +59,6 @@ public:
 	/// Reads every stored setting and primes the change-detection cache.
 	[[nodiscard]] settings_map load_settings();
 
-	/// Arcade results, ranked by score (highest first), then time (fastest first).
-	struct highscore_record
-	{
-		int level{0};
-		int score{0};
-		int time_ms{0};
-		int walls{0};
-	};
-	void save_highscore(const highscore_record &record);
-	[[nodiscard]] std::vector<highscore_record> load_highscores(int limit = 10);
-
 	void insert_block(int p, int q, int x, int y, int z, int w);
 	void insert_blocks(const std::vector<block_record> &blocks);
 	void insert_light(int p, int q, int x, int y, int z, int w);
