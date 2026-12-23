@@ -353,6 +353,8 @@ bool craft::run(mazes::randomizer &rng) const noexcept
     // SDL_mixer must be torn down while SDL is still initialized
     SDL_Log("Shutting down SDL_mixer...\n");
     app->world_sounds.clear();
+    // The singleton retains its own shared_ptr after the manager releases its reference.
+    soundfx::instance().reset();
 
     // Cleanup SDL (this must be last)
     SDL_Log("Shutting down SDL...\n");

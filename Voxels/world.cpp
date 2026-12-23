@@ -30,6 +30,12 @@ world::world(const world_builder &b)
     scene_graph.resize(MAX_CHUNKS);
 }
 
+void world::spawn_particles(const float x, const float y, const float z, const int count,
+                            const particle_system::kind k) const noexcept
+{
+    particles.burst(x, y, z, count, k);
+}
+
 world::~world()
 {
     cleanup_worker_threads();

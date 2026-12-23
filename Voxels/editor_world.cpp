@@ -3,15 +3,13 @@
 #include <span>
 #include "editor_world.h"
 
-#include <MazeBuilder/algos.h>
-#include <MazeBuilder/configurator.h>
 #include <MazeBuilder/randomizer.h>
 #include <MazeBuilder/runtime_app.h>
 
-#include "chunk.h"
 #include "db_manager.h"
 #include "item.h"
 #include "matrix.h"
+#include "particle_system.h"
 #include "texture.h"
 #include "resource_identifiers.h"
 #include "resource_manager.h"

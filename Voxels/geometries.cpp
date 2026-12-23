@@ -3,7 +3,6 @@
 #include <array>
 #include <mutex>
 #include <string>
-#include <string_view>
 
 #include <SDL3/SDL.h>
 
@@ -469,8 +468,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
                                     craft_map *m, const int p, const int q, const int chunk_size,
                                     float player_x, float player_z,
                                     float flatten_radius,
-                                    const heightmap *constrained, const bool include_decorations,
-                                    std::string_view::const_iterator text_iter) noexcept
+                                    const heightmap *constrained, const bool include_decorations) noexcept
 {
     // The maze runtime is a shared singleton, so chunk workers must not enter it concurrently.
     static std::mutex maze_runtime_mutex;
@@ -478,9 +476,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
         const auto size = std::to_string(chunk_size);
         const std::string args = "-r " + size + " -c " + size + " -a dfs -d [0:-1]";
         std::lock_guard<std::mutex> lock(maze_runtime_mutex);
-        auto result{mazes::runtime_app::instance()->apply(args).substr(static_cast<int>(text_iter - std::string_view::const_iterator{}))};
-        // Update the text iterator to the new position after processing the result
-        text_iter += result.size();
+        static_cast<void>(mazes::runtime_app::instance()->apply(args));
     }
 
     if (constrained)

@@ -41,8 +41,7 @@ namespace
             [](craft_map *m, int x, int y, int z, int w)
             { m->set(x, y, z, w); },
             block_map, p, q, world::BUILD_CHUNK_SIZE,
-            player_x, player_z, FLATTEN_RADIUS, constrained, include_decorations,
-            item->text_iter);
+            player_x, player_z, FLATTEN_RADIUS, constrained, include_decorations);
 
         if (load_persisted_blocks && db)
         {
