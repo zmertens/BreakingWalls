@@ -810,7 +810,7 @@ void player::on_middle_click() noexcept
 void player::on_tag_sign() const noexcept
 {
     int hx, hy, hz, face;
-    if (auto result = current_world->hit_test_face(&hx, &hy, &hz, &face))
+    if (current_world->hit_test_face(&hx, &hy, &hz, &face))
     {
         current_world->set_sign(hx, hy, hz, face, configs.tag());
     }
