@@ -36,10 +36,10 @@ bool world::worker_run(worker *w, const std::function<void(worker_item *)> &terr
 
 void world::init_worker_threads() noexcept
 {
-    for (int i = 0; i < chunk_thread_pool.get_thread_count(); i++)
+    for (std::size_t i = 0; i < chunk_thread_pool.get_thread_count(); i++)
     {
         auto w = std::make_unique<worker>();
-        w->index = i;
+        w->index = static_cast<int>(i);
         w->state = WorkerState::IDLE;
         w->should_stop = false;
         chunk_workers.emplace_back(std::move(w));

@@ -3,7 +3,6 @@
 #include <array>
 #include <mutex>
 #include <string>
-#include <string_view>
 
 #include <SDL3/SDL.h>
 
@@ -14,40 +13,6 @@
 #include "heightmap.h"
 #include "item.h"
 #include "matrix.h"
-
-namespace
-{
-    // Equivalent to simplex3(x, y, z, 8, 0.5f, 2.0f) > 0.75f, but stops once the
-    // remaining octaves (each bounded by +/-amp) can no longer reach the threshold.
-    bool cloud_density_exceeds(const float x, const float y, const float z) noexcept
-    {
-        constexpr int octaves = 8;
-        constexpr float persistence = 0.5f, lacunarity = 2.0f, threshold = 0.75f;
-        constexpr float bound_margin = 1.05f;
-        float max_total = 0.f, amp = 1.f;
-        for (int i = 0; i < octaves; ++i)
-        {
-            max_total += amp;
-            amp *= persistence;
-        }
-        float freq = 1.f, a = 1.f, max = 1.f;
-        float total = noise3(x, y, z);
-        float remaining = max_total - 1.f;
-        for (int i = 1; i < octaves; ++i)
-        {
-            if ((1.f + (total + remaining * bound_margin) / max_total) / 2.f <= threshold)
-            {
-                return false;
-            }
-            freq *= lacunarity;
-            a *= persistence;
-            max += a;
-            remaining -= a;
-            total += noise3(x * freq, y * freq, z * freq) * a;
-        }
-        return (1.f + total / max) / 2.f > threshold;
-    }
-} // namespace
 
 void geometries::make_cube_faces(
     float *data, float ao[6][4], float light[6][4],
@@ -449,7 +414,6 @@ void geometries::make_sphere(float *data, float r, int detail) noexcept
         {0, 0, -1}, {1, 0, 0}, {0, -1, 0}, {-1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     static float uvs[6][3] = {
         {0, 0.5}, {0, 0.5}, {0, 0}, {0, 0.5}, {0, 1}, {0, 0.5}};
-    int total = 0;
     for (int i = 0; i < 8; i++)
     {
         int n = _make_sphere(
@@ -460,7 +424,6 @@ void geometries::make_sphere(float *data, float r, int detail) noexcept
             uvs[indices[i][0]],
             uvs[indices[i][1]],
             uvs[indices[i][2]]);
-        total += n;
         data += n * 24;
     }
 }
@@ -469,8 +432,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
                                     craft_map *m, const int p, const int q, const int chunk_size,
                                     float player_x, float player_z,
                                     float flatten_radius,
-                                    const heightmap *constrained, const bool include_decorations,
-                                    std::string_view::const_iterator text_iter) noexcept
+                                    const heightmap *constrained, const bool include_decorations) noexcept
 {
     // The maze runtime is a shared singleton, so chunk workers must not enter it concurrently.
     static std::mutex maze_runtime_mutex;
@@ -478,9 +440,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
         const auto size = std::to_string(chunk_size);
         const std::string args = "-r " + size + " -c " + size + " -a dfs -d [0:-1]";
         std::lock_guard<std::mutex> lock(maze_runtime_mutex);
-        auto result{mazes::runtime_app::instance()->apply(args).substr(static_cast<int>(text_iter - std::string_view::const_iterator{}))};
-        // Update the text iterator to the new position after processing the result
-        text_iter += result.size();
+        static_cast<void>(mazes::runtime_app::instance()->apply(args));
     }
 
     if (constrained)

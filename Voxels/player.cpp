@@ -511,7 +511,8 @@ void player::set_buffer(const std::uint32_t value) noexcept
 
 std::int32_t player::get_selected_item_index() const noexcept
 {
-    if (this->selected_item_index >= 0 && this->selected_item_index < item::ITEMS.size())
+    if (this->selected_item_index >= 0 &&
+        static_cast<std::size_t>(this->selected_item_index) < item::ITEMS.size())
     {
         return item::ITEMS.at(this->selected_item_index);
     }
@@ -520,7 +521,7 @@ std::int32_t player::get_selected_item_index() const noexcept
 
 void player::set_selected_item_index(const std::int32_t value) noexcept
 {
-    if (value >= 0 && value < item::ITEMS.size())
+    if (value >= 0 && static_cast<std::size_t>(value) < item::ITEMS.size())
     {
         this->selected_item_index = value;
     }
@@ -565,7 +566,7 @@ void player::initialize_actions()
     constexpr float acceleration = 0.2f;
 
     player_commands[PlayerAction::MOVE_BACKWARD].action = derived_action<player>(
-        [](player &p, const float dt, mazes::randomizer &rng)
+        [](player &p, const float dt, mazes::randomizer &)
         {
             const float target_vx = -SDL_sinf(p.pos.rx) * max_move_speed;
             const float target_vz = SDL_cosf(p.pos.rx) * max_move_speed;
@@ -579,7 +580,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::MOVE_FORWARD].action = derived_action<player>(
-        [](player &p, const float dt, mazes::randomizer &rng)
+        [](player &p, const float dt, mazes::randomizer &)
         {
             const float target_vx = SDL_sinf(p.pos.rx) * max_move_speed;
             const float target_vz = -SDL_cosf(p.pos.rx) * max_move_speed;
@@ -593,7 +594,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::MOVE_LEFT].action = derived_action<player>(
-        [](player &p, const float dt, mazes::randomizer &rng)
+        [](player &p, const float dt, mazes::randomizer &)
         {
             const float target_vx = -SDL_cosf(p.pos.rx) * max_move_speed;
             const float target_vz = -SDL_sinf(p.pos.rx) * max_move_speed;
@@ -607,7 +608,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::MOVE_RIGHT].action = derived_action<player>(
-        [](player &p, const float dt, mazes::randomizer &rng)
+        [](player &p, const float dt, mazes::randomizer &)
         {
             const float target_vx = SDL_cosf(p.pos.rx) * max_move_speed;
             const float target_vz = SDL_sinf(p.pos.rx) * max_move_speed;
@@ -621,18 +622,13 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::MOVE_AUTO].action = derived_action<player>(
-        [](player &p, const float dt, mazes::randomizer &rng)
+        [](player &p, float, mazes::randomizer &)
         {
-            if (p.current_world && p.current_world->arcade.active())
-            {
-                p.current_world->arcade_primary_action(rng);
-                return;
-            }
             p.configs.is_auto_running(!p.configs.is_auto_running());
         });
 
     player_commands[PlayerAction::JUMP].action = derived_action<player>(
-        [](player &p, float dt, mazes::randomizer &rng)
+        [](player &p, float, mazes::randomizer &)
         {
             if (p.configs.is_flying())
             {
@@ -650,7 +646,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::TAG_SIGN].action = derived_action<player>(
-        [](player &p, float dt, mazes::randomizer &rng)
+        [](player &p, float, mazes::randomizer &)
         {
             if (p.current_world)
             {
@@ -659,7 +655,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::MOVE_DOWN].action = derived_action<player>(
-        [](player &p, float dt, mazes::randomizer &rng)
+        [](player &p, float, mazes::randomizer &)
         {
             if (p.configs.is_flying())
             {
@@ -669,7 +665,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::MOVE_UP].action = derived_action<player>(
-        [](player &p, float dt, mazes::randomizer &rng)
+        [](player &p, float, mazes::randomizer &)
         {
             if (p.configs.is_flying())
             {
@@ -680,7 +676,7 @@ void player::initialize_actions()
 
 #if defined(BREAKING_WALLS_DEBUG_DEF)
     player_commands[PlayerAction::FLY].action = derived_action<player>(
-        [](player &p, float dt, mazes::randomizer &rng)
+        [](player &p, float, mazes::randomizer &)
         {
             p.configs.is_flying(!p.configs.is_flying());
             if (p.configs.is_flying())
@@ -691,7 +687,7 @@ void player::initialize_actions()
 #endif
 
     player_commands[PlayerAction::BUILD_BLOCK].action = derived_action<player>(
-        [](const player &p, float dt, mazes::randomizer &rng)
+        [](const player &p, float, mazes::randomizer &)
         {
             if (p.current_world)
             {
@@ -700,7 +696,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::COPY_BLOCK].action = derived_action<player>(
-        [](player &p, float dt, mazes::randomizer &rng)
+        [](player &p, float, mazes::randomizer &)
         {
             if (p.current_world)
             {
@@ -709,7 +705,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::DESTROY_BLOCK].action = derived_action<player>(
-        [](const player &p, float dt, mazes::randomizer &rng)
+        [](const player &p, float, mazes::randomizer &)
         {
             if (p.current_world)
             {
@@ -718,7 +714,7 @@ void player::initialize_actions()
         });
 
     player_commands[PlayerAction::PLACE_LIGHT].action = derived_action<player>(
-        [](const player &p, float dt, mazes::randomizer &rng)
+        [](const player &p, float, mazes::randomizer &)
         {
             if (p.current_world)
             {
@@ -762,14 +758,6 @@ void player::on_light() const noexcept
 
 void player::on_left_click() const noexcept
 {
-    if (current_world->arcade.active())
-    {
-        if (current_world->arcade_collect())
-        {
-            rumble(0.2f, 0.5f, 80);
-        }
-        return;
-    }
     const position *s = &this->pos;
     int hx, hy, hz;
     if (const auto hw = current_world->hit_test(0, s->x, s->y, s->z, s->rx, s->ry, &hx, &hy, &hz);
@@ -791,10 +779,6 @@ void player::on_left_click() const noexcept
 
 void player::on_right_click() const noexcept
 {
-    if (current_world->arcade.active())
-    {
-        return;
-    }
     const position *s = &this->pos;
     int hx, hy, hz;
     if (const int hw = current_world->hit_test(1, s->x, s->y, s->z, s->rx, s->ry, &hx, &hy, &hz);
@@ -826,7 +810,7 @@ void player::on_middle_click() noexcept
 void player::on_tag_sign() const noexcept
 {
     int hx, hy, hz, face;
-    if (auto result = current_world->hit_test_face(&hx, &hy, &hz, &face))
+    if (current_world->hit_test_face(&hx, &hy, &hz, &face))
     {
         current_world->set_sign(hx, hy, hz, face, configs.tag());
     }

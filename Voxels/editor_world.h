@@ -40,9 +40,6 @@ public:
     }
     void draw_physics_controls() const noexcept;
     [[nodiscard]] bool physics_enabled() const noexcept { return B3_IS_NON_NULL(m_physics_world); }
-    // Enters arcade mode: ORTHO camera, maze arena, cursor-driven player.
-    void begin_arcade(int level, mazes::randomizer &rng) noexcept;
-    void end_arcade() noexcept;
     [[nodiscard]] int rendered_terrain_faces() const noexcept { return m_rendered_terrain_faces; }
 
 private:
@@ -56,8 +53,6 @@ private:
     void render_held_stick(std::uint32_t texture) const noexcept;
     void render_physics() const noexcept;
     void render_ticker(std::uint32_t font) const noexcept;
-    void render_arcade_hud(std::uint32_t font) const noexcept;
-    void update_arcade(float delta_time_ms, mazes::randomizer &rng) noexcept;
     void render_text(std::uint32_t font, int justify,
                      float x, float y, float n, std::string_view text) const noexcept;
 
@@ -86,7 +81,6 @@ private:
     float m_fx_duration{1.0f};
     void trigger_effect(ShaderEffect effect, float seconds) noexcept;
     std::array<float, 3> m_last_trail_position{};
-    std::vector<arcade_block_change> m_arcade_changes;
     std::uint64_t m_swing_start_ms{0};
     bool m_swinging{false};
 
@@ -119,8 +113,6 @@ private:
     b3BodyId m_physics_player{b3_nullBodyId};
     b3BodyId m_physics_static{b3_nullBodyId};
     std::vector<physics_object> m_physics_objects;
-    std::unordered_map<int, b3ShapeId> m_physics_walls;
-    std::shared_ptr<const arcade_level> m_physics_level;
     std::uint64_t m_physics_impact_count{};
     std::optional<std::array<float, 3>> m_physics_pending_impact;
     float m_physics_pending_impact_distance_sq{};
@@ -132,7 +124,6 @@ private:
     std::uint64_t m_physics_step_ticks{};
     float m_physics_origin_x{};
     float m_physics_origin_z{};
-    float m_physics_spawn_height{40.0f};
     float m_physics_right_x{1.0f};
     float m_physics_right_z{};
     float m_physics_yaw{};
@@ -153,8 +144,9 @@ private:
     void reset_physics() noexcept;
     void destroy_physics() noexcept;
     void bump_player_with_spheres(float dt) noexcept;
-    void release_physics_walls(const std::vector<arcade_block_change> &changes) noexcept;
-    [[nodiscard]] std::array<float, 3> random_maze_spawn() noexcept;
+    // Spawn point for the n-th body: its target distance is a low-discrepancy fraction of the maze's longest
+    // distance, and the position is interpolated along the solution path between the two bracketing cells.
+    [[nodiscard]] std::array<float, 3> distance_spawn(std::size_t n) const noexcept;
     void add_physics_object(bool sphere) noexcept;
 };
 

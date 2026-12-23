@@ -3,16 +3,13 @@
 #include <span>
 #include "editor_world.h"
 
-#include <MazeBuilder/algos.h>
-#include <MazeBuilder/configurator.h>
 #include <MazeBuilder/randomizer.h>
 #include <MazeBuilder/runtime_app.h>
 
-#include "arcade_game.h"
-#include "chunk.h"
 #include "db_manager.h"
 #include "item.h"
 #include "matrix.h"
+#include "particle_system.h"
 #include "texture.h"
 #include "resource_identifiers.h"
 #include "resource_manager.h"
@@ -41,7 +38,7 @@ namespace
     constexpr float PLAYER_FEET_OFFSET = 1.25f;
     constexpr float PLAYER_RADIUS = 0.4f;
     // Half the maze corridor width is 0.5, so bodies stay a little smaller than that.
-    constexpr float ARCADE_BODY_SIZE = 0.4f;
+    constexpr float PHYSICS_BODY_SIZE = 0.4f;
     constexpr std::uint64_t PLAYER_CATEGORY = 0x2;
 }
 
@@ -164,10 +161,12 @@ void editor_world::init() noexcept
         static_cast<int>(item::BlockType::WOOD)};
     for (std::size_t i = 0; i < m_physics_cube_buffers.size(); ++i)
     {
-        m_physics_cube_buffers[i] = sdl_gl_helper::gen_cube_buffer(0, 0, 0, ARCADE_BODY_SIZE, block_types[i]);
+        m_physics_cube_buffers[i] = sdl_gl_helper::gen_cube_buffer(0, 0, 0, PHYSICS_BODY_SIZE, block_types[i]);
         m_physics_sphere_buffers[i] =
-            sdl_gl_helper::gen_voxel_sphere_buffer(ARCADE_BODY_SIZE, 7, block_types[i], m_physics_sphere_vertices);
+            sdl_gl_helper::gen_voxel_sphere_buffer(PHYSICS_BODY_SIZE, 7, block_types[i], m_physics_sphere_vertices);
     }
+
+    reset_physics();
 
     s_line_attrib.program = world_shaders.get(ShaderIdentifier::LINE_SHADER).get();
     s_line_attrib.position = 0;
@@ -245,10 +244,7 @@ void editor_world::update(const float delta_time, mazes::randomizer &rng) noexce
 
     ticker.set_enabled(active_player->get_configs().show_tickerbox());
     ticker.update(delta_time);
-    if (arcade.active())
-    {
-        update_arcade(delta_time, rng);
-    }
+    bump_player_with_spheres(delta_time / 1000.0f);
 
     const float dt_seconds = delta_time / 1000.0f;
 
@@ -305,23 +301,7 @@ void editor_world::update(const float delta_time, mazes::randomizer &rng) noexce
         }
     }
 
-    if (arcade.active() && arcade.level())
-    {
-        // Free roam: the player moves normally but cannot leave the maze; the camera stays fixed.
-        const auto &built = *arcade.level();
-        constexpr float margin = 0.3f;
-        auto &p = active_player->pos;
-        const float low_x = static_cast<float>(built.origin_x()) + margin;
-        const float high_x = static_cast<float>(built.origin_x() + built.columns() - 1) - margin;
-        const float low_z = static_cast<float>(built.origin_z()) + margin;
-        const float high_z = static_cast<float>(built.origin_z() + built.rows() - 1) - margin;
-        p.x = std::clamp(p.x, low_x, high_x);
-        p.z = std::clamp(p.z, low_z, high_z);
-        active_player->pos.rx = 0.0f;
-        active_player->pos.ry = -matrix::to_radians(60.0f);
-    }
-
-    // Player trail in the orthographic (arcade) camera while moving.
+    // Player trail in the orthographic camera while moving.
     {
         const auto &p = active_player->pos;
         const float dx = p.x - m_last_trail_position[0], dz = p.z - m_last_trail_position[2];
@@ -352,79 +332,6 @@ void editor_world::trigger_effect(const ShaderEffect effect, const float seconds
     m_fx_duration = m_fx_remaining = std::max(1.f, seconds);
 }
 
-void editor_world::begin_arcade(const int level, mazes::randomizer &rng) noexcept
-{
-    active_player->get_configs().view_mode(player_configs::ViewMode::ORTHO).ortho_scaling(24);
-    active_player->get_configs().is_flying(false).is_auto_running(false);
-    start_arcade(level, rng);
-    if (const auto built = arcade.level())
-    {
-        active_player->pos.x = static_cast<float>(built->world_x(built->start_column()));
-        active_player->pos.z = static_cast<float>(built->world_z(built->start_row()));
-        active_player->pos.y = static_cast<float>(built->origin_y() + 6);
-        active_player->vel = {};
-    }
-    reset_physics();
-    arcade.pause();
-    ticker.set_message("Press Q or click to start");
-}
-
-void editor_world::end_arcade() noexcept
-{
-    stop_arcade();
-    destroy_physics();
-    active_player->get_configs().view_mode(player_configs::ViewMode::THIRD_PERSON).ortho_scaling(0);
-    ticker.set_message("Arcade ended");
-}
-
-void editor_world::update_arcade(const float delta_time_ms, mazes::randomizer &rng) noexcept
-{
-    const float dt = delta_time_ms / 1000.0f;
-    arcade.update(dt, rng, m_arcade_changes);
-    if (arcade.level() != m_physics_level)
-    {
-        reset_physics();
-    }
-
-    if (arcade.running())
-    {
-        const auto &p = active_player->pos;
-        constexpr float feet_offset = 1.25f;
-        switch (arcade.move_player(p.x, p.y - feet_offset, p.z, active_player->vel.vx, active_player->vel.vz,
-                                   m_arcade_changes))
-        {
-        case arcade_event::BROKE_WALL:
-            for (const auto &change : m_arcade_changes)
-            {
-                spawn_particles(static_cast<float>(change.x), static_cast<float>(change.y),
-                                static_cast<float>(change.z), 36, particle_system::kind::FIRE);
-            }
-            trigger_effect(ShaderEffect::WAVE, 0.5f);
-            ticker.push("Wall broken -" + std::to_string(arcade.rules.wall_penalty));
-            active_player->rumble(0.7f, 0.3f, 90);
-            break;
-        case arcade_event::WON:
-            spawn_particles(p.x, p.y, p.z, 400, particle_system::kind::SPARK);
-            trigger_effect(ShaderEffect::PIXELATE, SDL_sinf(SDL_GetTicksNS() / 10'00.0f));
-            ticker.set_message("LEVEL CLEAR! Score " + std::to_string(arcade.score()) + " (bonus " +
-                               std::to_string(arcade.final_bonus()) + "). Press Q for next level");
-            active_player->rumble(0.8f, 0.8f, 400);
-            break;
-        default:
-            break;
-        }
-        bump_player_with_spheres(dt);
-    }
-
-    if (arcade.take_win() && world_db)
-    {
-        world_db->save_highscore({arcade.level_number(), arcade.score(),
-                                  static_cast<int>(arcade.elapsed() * 1000.0f), arcade.walls_broken()});
-    }
-    release_physics_walls(m_arcade_changes);
-    apply_arcade_changes(m_arcade_changes);
-}
-
 void editor_world::bump_player_with_spheres(const float dt) noexcept
 {
     m_bump_cooldown = std::max(0.0f, m_bump_cooldown - dt);
@@ -435,7 +342,7 @@ void editor_world::bump_player_with_spheres(const float dt) noexcept
     auto &p = active_player->pos;
     // The capsule's centre sits about half a block below the eye.
     const float cy = p.y - 0.5f;
-    constexpr float reach = ARCADE_BODY_SIZE + 0.45f;
+    constexpr float reach = PHYSICS_BODY_SIZE + 0.45f;
     for (const auto &object : m_physics_objects)
     {
         if (!object.sphere)
@@ -510,8 +417,7 @@ void editor_world::draw() const noexcept
                          side * 0.5f / static_cast<float>(RENDER_CHUNK_RADIUS * BUILD_CHUNK_SIZE),
                          true, active_player->get_configs().ortho_scaling() ? nullptr : view,
                          ocean, sea_level,
-                         arcade.level() ? (eye.x - side * 0.5f) * 0.02f : 0.0f,
-                         arcade.level() ? (eye.z - side * 0.5f) * 0.02f : 0.0f);
+                         0.0f, 0.0f);
     }
     else
     {
@@ -565,7 +471,6 @@ void editor_world::draw() const noexcept
     }
 
     render_ticker(world_textures.get(TextureIdentifier::BITMAP_FONT).gl_texture);
-    render_arcade_hud(world_textures.get(TextureIdentifier::BITMAP_FONT).gl_texture);
 
     const auto &configs{active_player->get_configs()};
     const float bloom_str = configs.use_bloom_effect() ? configs.exposure_val() : 0.0f;
@@ -585,11 +490,6 @@ void editor_world::draw() const noexcept
     {
         effect = m_fx_effect;
         blend_progress = std::clamp(1.0f - m_fx_remaining / m_fx_duration, 0.02f, 0.98f);
-    }
-    else if (arcade.state() == arcade_state::PAUSED)
-    {
-        effect = ShaderEffect::BLUR;
-        blend_progress = 0.5f;
     }
     m_bloom->execute(bloom_str, bloom_pass::BLUR_PASSES, effect, blend_progress,
                      static_cast<float>(SDL_GetTicks()) / 1000.0f);
@@ -682,7 +582,7 @@ void editor_world::update_physics(const float delta_time) noexcept
         add_physics_object(true);
         m_add_physics_sphere_requested = false;
     }
-    if (!m_physics_paused && arcade.running() && std::isfinite(dt_seconds) && dt_seconds > 0.0f)
+    if (!m_physics_paused && std::isfinite(dt_seconds) && dt_seconds > 0.0f)
     {
         // One variable-length step per frame: catch-up loops make slow frames slower.
         const float step = std::min(dt_seconds, 1.0f / 30.0f);
@@ -690,21 +590,19 @@ void editor_world::update_physics(const float delta_time) noexcept
         sync_physics_player();
         b3World_Step(m_physics_world, step, 2);
         const auto t1 = SDL_GetPerformanceCounter();
-        // Bodies that roll off the arena edge are dropped back in rather than blocked by walls.
+        // Bodies that leave the map are dropped back in rather than blocked by walls.
         if (++m_physics_step_counter % 8 == 0)
         {
-            for (const auto &object : m_physics_objects)
+            const auto side = static_cast<float>(world_heightmap->side);
+            for (std::size_t i = 0; i < m_physics_objects.size(); ++i)
             {
-                const auto at = b3Body_GetPosition(object.body);
-                const auto &lv = *m_physics_level;
-                const bool outside = at.x < lv.origin_x() - 0.5f || at.x > lv.origin_x() + lv.columns() ||
-                                     at.z < lv.origin_z() - 0.5f || at.z > lv.origin_z() + lv.rows();
-                if (at.y < lv.origin_y() - 6.0f || outside)
+                const auto at = b3Body_GetPosition(m_physics_objects[i].body);
+                if (at.y < -6.0f || at.x < -1.0f || at.x > side || at.z < -1.0f || at.z > side)
                 {
-                    const auto spawn = random_maze_spawn();
-                    b3Body_SetTransform(object.body, {spawn[0], spawn[1], spawn[2]}, b3Quat_identity);
-                    b3Body_SetLinearVelocity(object.body, {0.0f, 0.0f, 0.0f});
-                    b3Body_SetAngularVelocity(object.body, {0.0f, 0.0f, 0.0f});
+                    const auto spawn = distance_spawn(i);
+                    b3Body_SetTransform(m_physics_objects[i].body, {spawn[0], spawn[1], spawn[2]}, b3Quat_identity);
+                    b3Body_SetLinearVelocity(m_physics_objects[i].body, {0.0f, 0.0f, 0.0f});
+                    b3Body_SetAngularVelocity(m_physics_objects[i].body, {0.0f, 0.0f, 0.0f});
                 }
             }
         }
@@ -775,18 +673,14 @@ void editor_world::handle_event(const SDL_Event &event) noexcept
 
 void editor_world::reset_physics() noexcept
 {
-    const auto built = arcade.level();
-    if (!built)
+    destroy_physics();
+    if (!world_heightmap || world_heightmap->maze.empty())
         return;
-    if (B3_IS_NON_NULL(m_physics_world))
-        b3DestroyWorld(m_physics_world);
-    m_physics_level = built;
-    // Arcade physics lives in world space.
+    // Physics lives in world space.
     m_physics_origin_x = m_physics_origin_z = 0.0f;
     m_physics_right_x = 1.0f;
     m_physics_right_z = 0.0f;
     m_physics_yaw = 0.0f;
-    m_physics_walls.clear();
     m_physics_objects.clear();
     m_physics_accumulator = 0.0f;
     m_physics_impact_count = 0;
@@ -817,34 +711,46 @@ void editor_world::reset_physics() noexcept
     m_physics_static = terrain_body;
     m_physics_objects.reserve(MAX_PHYSICS_OBJECTS);
 
-    // Physics space equals world space while the arcade runs.
-    const auto &level = *m_physics_level;
-    const float oy = static_cast<float>(level.origin_y());
-    const auto floor = b3MakeOffsetBoxHull(
-        static_cast<float>(level.columns()) * 0.5f, 0.5f, static_cast<float>(level.rows()) * 0.5f,
-        {static_cast<float>(level.world_x(0)) + static_cast<float>(level.columns() - 1) * 0.5f, oy,
-         static_cast<float>(level.world_z(0)) + static_cast<float>(level.rows() - 1) * 0.5f});
-    b3CreateHullShape(terrain_body, &terrain_shape_def, &floor.base);
-
-    constexpr float wall_half = static_cast<float>(arcade_level::WALL_HEIGHT) * 0.5f;
-    for (int r = 0; r < level.rows(); ++r)
+    // One box per run of equally tall maze cells; heights come from the generated voxel columns.
+    const auto &map = *world_heightmap;
+    const auto &maze = map.maze;
+    for (int cy = 0; cy < maze.height; ++cy)
     {
-        for (int c = 0; c < level.columns(); ++c)
+        const int z0 = (cy * map.side + maze.height - 1) / maze.height;
+        const int z1 = ((cy + 1) * map.side + maze.height - 1) / maze.height;
+        if (z1 <= z0)
+            continue;
+        const int cz = (z0 + z1 - 1) / 2;
+        for (int cx = 0; cx < maze.width;)
         {
-            if (!level.is_wall(r, c))
-                continue;
-            const auto box = b3MakeOffsetBoxHull(0.5f, wall_half, 0.5f,
-                                                 {static_cast<float>(level.world_x(c)), oy + 0.5f + wall_half,
-                                                  static_cast<float>(level.world_z(r))});
-            m_physics_walls[r * level.columns() + c] = b3CreateHullShape(terrain_body, &terrain_shape_def, &box.base);
+            const auto height_of = [&](const int column)
+            {
+                const int x0 = (column * map.side + maze.width - 1) / maze.width;
+                const int x1 = ((column + 1) * map.side + maze.width - 1) / maze.width;
+                return x1 > x0 ? map.column_height((x0 + x1 - 1) / 2, cz) : 0;
+            };
+            const int height = height_of(cx);
+            int end = cx + 1;
+            while (end < maze.width && height_of(end) == height)
+                ++end;
+            const int x0 = (cx * map.side + maze.width - 1) / maze.width;
+            const int x1 = (end * map.side + maze.width - 1) / maze.width;
+            if (height > 0 && x1 > x0)
+            {
+                const auto box = b3MakeOffsetBoxHull(static_cast<float>(x1 - x0) * 0.5f, static_cast<float>(height) * 0.5f,
+                                                     static_cast<float>(z1 - z0) * 0.5f,
+                                                     {static_cast<float>(x0 + x1 - 1) * 0.5f,
+                                                      static_cast<float>(height) * 0.5f - 0.5f,
+                                                      static_cast<float>(z0 + z1 - 1) * 0.5f});
+                b3CreateHullShape(terrain_body, &terrain_shape_def, &box.base);
+            }
+            cx = end;
         }
     }
-    // Bodies rain in from above the walls.
-    m_physics_spawn_height = oy + 8.0f;
 
     m_physics_jolt_seed = 1;
-    const std::size_t count = std::min<std::size_t>(32, static_cast<std::size_t>(level.cells()) * 3);
-    for (std::size_t i = 0; i < count; ++i)
+    constexpr std::size_t initial_bodies = 32;
+    for (std::size_t i = 0; i < initial_bodies; ++i)
         add_physics_object(i % 4 != 0);
 }
 
@@ -856,55 +762,23 @@ void editor_world::destroy_physics() noexcept
     m_physics_player = b3_nullBodyId;
     m_physics_static = b3_nullBodyId;
     m_physics_objects.clear();
-    m_physics_walls.clear();
-    m_physics_level.reset();
     m_physics_pending_impact.reset();
     m_physics_paused = false;
     m_physics_reset_requested = m_add_physics_block_requested = m_add_physics_sphere_requested =
         m_physics_jolt_requested = false;
 }
 
-void editor_world::release_physics_walls(const std::vector<arcade_block_change> &changes) noexcept
+std::array<float, 3> editor_world::distance_spawn(const std::size_t n) const noexcept
 {
-    if (!m_physics_level)
-        return;
-    for (const auto &change : changes)
-    {
-        if (change.block != 0)
-            continue;
-        const int key = (change.z - m_physics_level->world_z(0)) * m_physics_level->columns() +
-                        (change.x - m_physics_level->world_x(0));
-        if (const auto wall = m_physics_walls.find(key); wall != m_physics_walls.end())
-        {
-            b3DestroyShape(wall->second, true);
-            m_physics_walls.erase(wall);
-        }
-    }
-}
-
-std::array<float, 3> editor_world::random_maze_spawn() noexcept
-{
-    const auto next = [this]
-    {
-        m_physics_jolt_seed = m_physics_jolt_seed * 1664525u + 1013904223u;
-        return m_physics_jolt_seed >> 8;
-    };
-    const auto &level = *m_physics_level;
-    for (int attempt = 0; attempt < 64; ++attempt)
-    {
-        const int r = static_cast<int>(next() % static_cast<unsigned>(level.rows()));
-        const int c = static_cast<int>(next() % static_cast<unsigned>(level.columns()));
-        if (level.is_wall(r, c) || (r == level.start_row() && c == level.start_column()) ||
-            (r == level.goal_row() && c == level.goal_column()))
-            continue;
-        const float jitter_x = static_cast<float>(next() % 100) / 100.0f * 0.2f - 0.1f;
-        const float jitter_z = static_cast<float>(next() % 100) / 100.0f * 0.2f - 0.1f;
-        return {static_cast<float>(level.world_x(c)) + jitter_x,
-                m_physics_spawn_height + static_cast<float>(next() % 300) / 100.0f,
-                static_cast<float>(level.world_z(r)) + jitter_z};
-    }
-    return {static_cast<float>(level.world_x(level.goal_column() - 2)), m_physics_spawn_height,
-            static_cast<float>(level.world_z(level.goal_row()))};
+    const auto &map = *world_heightmap;
+    // Golden-ratio sequence spreads target distances evenly over [0, max_distance] for any body count.
+    const float golden = 0.6180339887f;
+    const float t = std::fmod(0.5f + static_cast<float>(n) * golden, 1.0f);
+    const auto raster = map.maze.path_position(t * static_cast<float>(map.maze.max_distance));
+    const auto column = map.maze_to_columns(raster[0], raster[1]);
+    const int h = map.column_height(static_cast<int>(std::lround(column[0])), static_cast<int>(std::lround(column[1])));
+    // Bodies start low near the entrance and higher toward the far end, so they reach the floor staggered in time.
+    return {column[0], static_cast<float>(h) + std::lerp(2.0f, 8.0f, t), column[1]};
 }
 
 std::pair<float, float> editor_world::physics_plane_coords(const float x, const float z) const noexcept
@@ -985,14 +859,14 @@ void editor_world::add_physics_object(const bool sphere) noexcept
 {
     if (m_physics_objects.size() >= MAX_PHYSICS_OBJECTS)
         return;
-    if (sphere && std::ranges::count_if(m_physics_objects, [](const physics_object &object)
-                                        { return object.sphere; }) >= MAX_PHYSICS_SPHERES)
+    if (sphere && static_cast<std::size_t>(std::ranges::count_if(m_physics_objects, [](const physics_object &object)
+                                                                { return object.sphere; })) >= MAX_PHYSICS_SPHERES)
         return;
 
     const auto index = m_physics_objects.size();
     auto body_def = b3DefaultBodyDef();
     body_def.type = b3_dynamicBody;
-    const auto spawn = random_maze_spawn();
+    const auto spawn = distance_spawn(index);
     body_def.position = {spawn[0], spawn[1], spawn[2]};
     const auto body = b3CreateBody(m_physics_world, &body_def);
 
@@ -1003,12 +877,12 @@ void editor_world::add_physics_object(const bool sphere) noexcept
     shape_def.enableHitEvents = true;
     if (sphere)
     {
-        const b3Sphere circle{{0.0f, 0.0f, 0.0f}, ARCADE_BODY_SIZE};
+        const b3Sphere circle{{0.0f, 0.0f, 0.0f}, PHYSICS_BODY_SIZE};
         b3CreateSphereShape(body, &shape_def, &circle);
     }
     else
     {
-        const auto box = b3MakeBoxHull(ARCADE_BODY_SIZE, ARCADE_BODY_SIZE, ARCADE_BODY_SIZE);
+        const auto box = b3MakeBoxHull(PHYSICS_BODY_SIZE, PHYSICS_BODY_SIZE, PHYSICS_BODY_SIZE);
         b3CreateHullShape(body, &shape_def, &box.base);
     }
     constexpr std::array<std::array<float, 3>, 3> colors{{{0.95f, 0.37f, 0.16f}, {0.2f, 0.65f, 0.95f}, {0.88f, 0.72f, 0.2f}}};

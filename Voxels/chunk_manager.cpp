@@ -41,8 +41,7 @@ namespace
             [](craft_map *m, int x, int y, int z, int w)
             { m->set(x, y, z, w); },
             block_map, p, q, world::BUILD_CHUNK_SIZE,
-            player_x, player_z, FLATTEN_RADIUS, constrained, include_decorations,
-            item->text_iter);
+            player_x, player_z, FLATTEN_RADIUS, constrained, include_decorations);
 
         if (load_persisted_blocks && db)
         {
@@ -1138,7 +1137,6 @@ void world::load_chunk(const worker_item *item) const noexcept
          world_include_decorations,
          world_load_persisted_blocks,
          world_db);
-    stamp_arena(item->block_maps.get(1, 1), item->p, item->q);
 }
 
 void world::init_chunk(chunk *c, const int p, const int q) noexcept

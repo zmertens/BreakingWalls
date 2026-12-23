@@ -17,7 +17,6 @@
 std::pair<int, int> world::begin_3d_pass(const sdl_gl_helper::attrib *a, float matrix[16]) const noexcept
 {
     auto [w, h] = simple_direct_medialayer->get_window_size();
-    const auto *s = &active_player->pos;
     const auto cam = camera_position();
     const auto rot = camera_rotation();
     matrix::set_3d(matrix, w, h,

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <span>
 #include <vector>
 
@@ -368,7 +369,7 @@ std::uint32_t sdl_gl_helper::gen_voxel_sphere_buffer(const float radius, const i
     };
 
     std::vector<float> mesh;
-    float ao[6][4] = {0};
+    float ao[6][4]{};
     float light[6][4];
     for (auto &face : light)
         std::fill(std::begin(face), std::end(face), 0.5f);
@@ -421,7 +422,7 @@ std::uint32_t sdl_gl_helper::gen_cube_buffer(const float x, const float y, const
                                              const int w) noexcept
 {
     GLfloat *data = malloc_faces(10, 6);
-    float ao[6][4] = {0};
+    float ao[6][4]{};
     float light[6][4] = {
         {0.5, 0.5, 0.5, 0.5},
         {0.5, 0.5, 0.5, 0.5},
@@ -511,14 +512,15 @@ int sdl_gl_helper::_gen_sign_buffer(float *data, const float x, const float y, c
             6, 7, 6, 6, 6, 6, 8, 10, 8, 6, 6, 3, 6, 3, 6, 6,
             4, 7, 6, 6, 6, 6, 5, 6, 6, 2, 5, 5, 2, 9, 6, 6,
             6, 6, 6, 6, 5, 6, 6, 6, 6, 6, 6, 4, 2, 5, 7, 0};
-        return lookup[input];
+        const auto index = static_cast<unsigned char>(input);
+        return index < std::size(lookup) ? lookup[index] : 0;
     };
 
     auto string_width = [=](const char *input)
     {
         int result = 0;
         const std::size_t length = SDL_strlen(input);
-        for (int i = 0; i < length; i++)
+        for (std::size_t i = 0; i < length; i++)
         {
             result += char_width(input[i]);
         }
@@ -600,7 +602,7 @@ int sdl_gl_helper::_gen_sign_buffer(float *data, const float x, const float y, c
         float rx = sx - dx * line_width / max_width / 2;
         const float ry = sy;
         float rz = sz - dz * line_width / max_width / 2;
-        for (int i = 0; i < length; i++)
+        for (std::size_t i = 0; i < length; i++)
         {
             const int width = char_width(line[i]);
             line_width -= width;

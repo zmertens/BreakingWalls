@@ -170,14 +170,10 @@ public:
     bool update(float delta_time, mazes::randomizer &rng) noexcept override;
     bool handle_event(SDL_Event &event) noexcept override;
 
-    // Arcade control from the menu; the world is touched on the next update.
-    void request_arcade(bool start) noexcept { m_arcade_request = start ? 1 : 2; }
-    [[nodiscard]] arcade_game *arcade() const noexcept { return current_editor_world ? &current_editor_world->arcade : nullptr; }
-    // Single place that pauses/resumes arcade play from mouse capture changes.
     void set_mouse_capture(bool captured) noexcept;
+    [[nodiscard]] editor_world *editor() noexcept { return current_editor_world ? &*current_editor_world : nullptr; }
 
 private:
-    int m_arcade_request{0}; // 1 start, 2 stop
     float m_boink_cooldown_ms{0.0f};
     player &active_player;
     std::optional<editor_world> current_editor_world;
@@ -200,7 +196,7 @@ private:
     void draw_graphics_tab() const noexcept;
     void draw_camera_tab() const noexcept;
     void draw_controller_tab() const noexcept;
-    void draw_arcade_tab() const noexcept;
+    void draw_physics_tab() const noexcept;
     void draw_player_tab() const noexcept;
     void draw_exports_tab() const noexcept;
     void draw_mode_tabs() const noexcept;

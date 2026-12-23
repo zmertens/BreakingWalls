@@ -250,7 +250,6 @@ void editor_world::render_physics() const noexcept
 
     float projection[16];
     begin_3d_pass(&s_block_attrib, projection);
-    const auto &player_position = active_player->pos;
     glActiveTexture(GL_TEXTURE0 + static_cast<unsigned int>(TextureIdentifier::ATLAS));
     glBindTexture(GL_TEXTURE_2D, world_textures.get(TextureIdentifier::ATLAS).gl_texture);
     const auto cam = camera_position();
@@ -343,8 +342,8 @@ void editor_world::draw_physics_controls() const noexcept
         if (ImGui::Button("Add block"))
             m_add_physics_block_requested = true;
         ImGui::SameLine();
-        const auto sphere_count = std::ranges::count_if(
-            m_physics_objects, [](const physics_object &object) { return object.sphere; });
+        const auto sphere_count = static_cast<std::size_t>(std::ranges::count_if(
+            m_physics_objects, [](const physics_object &object) { return object.sphere; }));
         ImGui::BeginDisabled(sphere_count >= MAX_PHYSICS_SPHERES);
         if (ImGui::Button("Add sphere"))
             m_add_physics_sphere_requested = true;
@@ -355,7 +354,7 @@ void editor_world::draw_physics_controls() const noexcept
     ImGui::SameLine();
     if (ImGui::Button("Reset stack"))
         m_physics_reset_requested = true;
-    ImGui::TextUnformatted("Bodies spawn at random maze cells each level.");
+    ImGui::TextUnformatted("Bodies spawn along the maze path by distance from the start.");
 }
 
 void editor_world::render_player(const std::uint32_t texture) const noexcept
@@ -589,35 +588,6 @@ void editor_world::render_ticker(const std::uint32_t font) const noexcept
     const float top = 12.0f + ImGui::GetFrameHeight() + 16.0f;
     const float y = static_cast<float>(h) - top - n;
     render_text(font, 0, 12.0f + n * 0.5f, y, n, text);
-}
-
-void editor_world::render_arcade_hud(const std::uint32_t font) const noexcept
-{
-    if (!arcade.active())
-    {
-        return;
-    }
-    const auto [w, h] = simple_direct_medialayer->get_window_size();
-    const float n = 16.0f * std::max(1.0f, ImGui::GetIO().FontGlobalScale);
-    auto centered_left = [&](const std::string &text, const float y)
-    {
-        constexpr float x = 16.0f;
-        render_text(font, 0, x, y, n, text);
-    };
-
-    const std::string status = "LEVEL " + std::to_string(arcade.level_number()) + "  SCORE " +
-                               std::to_string(arcade.score()) + "  TIME " +
-                               std::to_string(static_cast<int>(arcade.time_left()));
-    centered_left(status, static_cast<float>(h) - 128.0f - n);
-
-    if (arcade.state() == arcade_state::PAUSED)
-    {
-        centered_left("PAUSED - PRESS Q OR CLICK TO PLAY", static_cast<float>(h) * 0.5f);
-    }
-    else if (arcade.state() == arcade_state::WON)
-    {
-        centered_left("LEVEL CLEAR - PRESS Q", static_cast<float>(h) * 0.5f);
-    }
 }
 
 void editor_world::render_text(const std::uint32_t font, const int justify,

@@ -2,6 +2,7 @@
 #define CRAFT_H
 
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include <MazeBuilder/singleton_base.h>

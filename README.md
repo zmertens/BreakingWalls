@@ -23,6 +23,14 @@ cmake --build build-ninja --config Debug
 
 Run `Breaking_Walls_App` from the matching configuration output directory under `build-ninja/Voxels/` so the copied `Shaders`, `Textures`, and `SoundFX` assets are available.
 
+### Diagnostics
+
+Application sources use compiler warnings; set `BREAKING_WALLS_WARNINGS_AS_ERRORS=ON` to make them errors. Separate native GCC/Clang Debug builds can enable `BREAKING_WALLS_SANITIZE=ON` (ASan/UBSan) or `BREAKING_WALLS_THREAD_SANITIZE=ON` (TSan). `BREAKING_WALLS_COVERAGE=ON` enables GCC coverage instrumentation. These modes are mutually exclusive and instrument the executable's sources, not separately built dependencies.
+
+CI builds these configurations on an advisory basis only. There are currently no automated tests: sanitizer findings and coverage data require running the application, and no coverage threshold is enforced.
+
+The project version is set by `BREAKING_WALLS_VERSION` in the root CMake file; CI checks version tags against it. The pinned MazeBuilder version predates its generated build metadata: upgrading it requires updating the `mazes::buildinfo` use in `Voxels/craft.cpp` and checking the newer API and WebAssembly thread behavior.
+
 ### WebAssembly
 
 The `build-wasmjs` preset expects Emscripten at `../emsdk` relative to the repository.
