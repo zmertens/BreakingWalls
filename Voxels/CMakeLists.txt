@@ -46,6 +46,29 @@ set(CRAFT_SOURCES
 
 add_executable(${BREAKING_WALLS_APP_NAME} ${GLAD_SOURCES} ${NOISE_SOURCES} ${SQLITE3_SOURCES} ${DEAR_IMGUI_SRC_FILES} ${CRAFT_SOURCES})
 
+set_property(SOURCE ${CRAFT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+    "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>"
+    "$<$<CXX_COMPILER_ID:MSVC>:/W4>")
+if(BREAKING_WALLS_WARNINGS_AS_ERRORS)
+    set_property(SOURCE ${CRAFT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+        "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/WX>")
+endif()
+
+if(BREAKING_WALLS_SANITIZE)
+    set(_instrumentation_flags -fsanitize=address,undefined)
+    target_compile_options(${BREAKING_WALLS_APP_NAME} PRIVATE -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+elseif(BREAKING_WALLS_THREAD_SANITIZE)
+    set(_instrumentation_flags -fsanitize=thread)
+    target_compile_options(${BREAKING_WALLS_APP_NAME} PRIVATE -fno-omit-frame-pointer)
+elseif(BREAKING_WALLS_COVERAGE)
+    set(_instrumentation_flags --coverage)
+endif()
+if(_instrumentation_flags)
+    target_compile_options(${BREAKING_WALLS_APP_NAME} PRIVATE ${_instrumentation_flags})
+    target_link_options(${BREAKING_WALLS_APP_NAME} PRIVATE ${_instrumentation_flags})
+endif()
+
 target_compile_definitions(${BREAKING_WALLS_APP_NAME} PRIVATE "$<$<OR:$<STREQUAL:$<CONFIG>,Debug>,$<STREQUAL:$<CONFIG>,RelWithDebInfo>>:BREAKING_WALLS_DEBUG_DEF>")
 
 target_compile_features(${BREAKING_WALLS_APP_NAME} PRIVATE cxx_std_20)
