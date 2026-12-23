@@ -456,9 +456,7 @@ void editor_state::rebuild_world() noexcept
 bool editor_state::update(const float delta_time, mazes::randomizer &rng) noexcept
 {
     const auto &ctx = get_context();
-    auto &&window{ctx.ctx_sdl->window};
     auto &&p{*ctx.ctx_player};
-    auto &&configs{active_player.get_configs()};
     auto &stack = get_stack();
     const bool active = stack.is_top(this);
     if (!current_editor_world)
@@ -599,7 +597,7 @@ void menu_state::draw_heading() const noexcept
     }
 }
 
-void menu_state::draw_content(player *p, player_configs &configs, float content_width, float available_height) const noexcept
+void menu_state::draw_content(player *, player_configs &configs, float content_width, float available_height) const noexcept
 {
     ImGui::BeginChild("##content", ImVec2(content_width, available_height), ImGuiChildFlags_Borders);
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * golden_minor_ratio);
@@ -992,7 +990,6 @@ void menu_state::draw_player_tab() const noexcept
     const auto &icon = get_context().ctx_textures->get(TextureIdentifier::FLIPS_AND_ALE_ICON);
     if (icon.gl_texture != 0 && icon.width > 0 && icon.height > 0)
     {
-        auto &&font_size{ImGui::GetFontSize()};
         ImGui::Image(reinterpret_cast<void *>(static_cast<intptr_t>(icon.gl_texture)), ImVec2(icon.width >> 1, icon.height >> 1));
     }
 }

@@ -859,8 +859,8 @@ void editor_world::add_physics_object(const bool sphere) noexcept
 {
     if (m_physics_objects.size() >= MAX_PHYSICS_OBJECTS)
         return;
-    if (sphere && std::ranges::count_if(m_physics_objects, [](const physics_object &object)
-                                        { return object.sphere; }) >= MAX_PHYSICS_SPHERES)
+    if (sphere && static_cast<std::size_t>(std::ranges::count_if(m_physics_objects, [](const physics_object &object)
+                                                                { return object.sphere; })) >= MAX_PHYSICS_SPHERES)
         return;
 
     const auto index = m_physics_objects.size();

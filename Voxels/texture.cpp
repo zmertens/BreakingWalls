@@ -311,7 +311,8 @@ bool texture::update_from_memory(const std::uint8_t *data, const int width, cons
     pixels = const_cast<std::uint8_t *>(data);
 
     // If texture doesn't exist or dimensions changed, reallocate
-    if (gl_texture == 0 || this->width != width || this->height != height)
+    if (gl_texture == 0 || this->width != static_cast<std::uint32_t>(width) ||
+        this->height != static_cast<std::uint32_t>(height))
     {
         SDL_Log("Reallocating texture: %dx%d -> %dx%d\n", this->width, this->height, width, height);
         return load_from_memory(data, width, height, channel_offset, rotate_180);

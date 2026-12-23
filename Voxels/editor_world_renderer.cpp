@@ -250,7 +250,6 @@ void editor_world::render_physics() const noexcept
 
     float projection[16];
     begin_3d_pass(&s_block_attrib, projection);
-    const auto &player_position = active_player->pos;
     glActiveTexture(GL_TEXTURE0 + static_cast<unsigned int>(TextureIdentifier::ATLAS));
     glBindTexture(GL_TEXTURE_2D, world_textures.get(TextureIdentifier::ATLAS).gl_texture);
     const auto cam = camera_position();
@@ -343,8 +342,8 @@ void editor_world::draw_physics_controls() const noexcept
         if (ImGui::Button("Add block"))
             m_add_physics_block_requested = true;
         ImGui::SameLine();
-        const auto sphere_count = std::ranges::count_if(
-            m_physics_objects, [](const physics_object &object) { return object.sphere; });
+        const auto sphere_count = static_cast<std::size_t>(std::ranges::count_if(
+            m_physics_objects, [](const physics_object &object) { return object.sphere; }));
         ImGui::BeginDisabled(sphere_count >= MAX_PHYSICS_SPHERES);
         if (ImGui::Button("Add sphere"))
             m_add_physics_sphere_requested = true;
