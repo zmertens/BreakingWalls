@@ -153,7 +153,7 @@ bool state::draw_menu_button() const noexcept
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav))
     {
-        clicked = ImGui::Button("MENU (PAUSE)");
+        clicked = ImGui::Button("WORLD DASHBOARD");
     }
     ImGui::End();
     return clicked;
@@ -397,6 +397,7 @@ bool loading_state::update(float, mazes::randomizer &) noexcept
     if (resources_loaded)
     {
         request_stack_pop();
+        request_stack_push(StateIdentifier::MENU);
     }
     return true;
 }
@@ -521,6 +522,10 @@ bool editor_state::handle_event(SDL_Event &event) noexcept
     {
         request_stack_clear();
     }
+    if (!get_stack().is_top(this) && event.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+    {
+        return true;
+    }
 
     auto *p{get_context().ctx_player};
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE && !event.key.repeat)
@@ -589,7 +594,9 @@ static ImVec2 menu_button_size() noexcept
 
 void menu_state::draw_heading() const noexcept
 {
-    if (ImGui::Button("Resume", menu_button_size()))
+    ImGui::TextUnformatted("WORLD DASHBOARD");
+    ImGui::SameLine();
+    if (ImGui::Button("Enter Editor", menu_button_size()))
     {
         SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, true);
         get_context().ctx_player->set_active(true);
@@ -604,18 +611,6 @@ void menu_state::draw_content(player *, player_configs &configs, float content_w
     if (ImGui::BeginTabBar("##tabs"))
     {
         draw_mode_tabs();
-        if (ImGui::BeginTabItem("Audio"))
-        {
-            float master = configs.master_volume(), music = configs.music_volume(), sfx = configs.sfx_volume();
-            bool muted = configs.mute_audio();
-            ImGui::Checkbox("Mute All", &muted);
-            ImGui::SliderFloat("Master Volume", &master, 0.f, 1.f);
-            ImGui::SliderFloat("Music Volume", &music, 0.f, 1.f);
-            ImGui::SliderFloat("Effects Volume", &sfx, 0.f, 1.f);
-            configs.master_volume(master).music_volume(music).sfx_volume(sfx).mute_audio(muted);
-            get_context().ctx_sounds->get(SoundIdentifier::LOADING_THEME_SONG).set_volumes(configs.master_volume(), configs.music_volume(), configs.sfx_volume(), configs.mute_audio());
-            ImGui::EndTabItem();
-        }
         ImGui::EndTabBar();
     }
     ImGui::PopItemWidth();
@@ -679,51 +674,38 @@ bool menu_state::update(float, mazes::randomizer &) noexcept
 
 void menu_state::draw_mode_sidebar(const float available_height) const noexcept
 {
-    auto *active_player = get_context().ctx_player;
-    {
-        constexpr ImVec4 heading_color{.745f, .863f, .498f, 1.f};
-        constexpr auto TITLE{"{Breaking Walls {gamedev}}"};
-        ImGui::TextColored(heading_color, "%s\n", TITLE);
-        ImGui::NewLine();
-        ImGui::Separator();
-        ImGui::TextUnformatted("Key Bindings");
-        const float row_height = ImGui::GetFrameHeightWithSpacing();
-        if (ImGui::BeginTable("##keybinds", 2,
-                              ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
-                              ImVec2(-1.f, std::max(3.f * row_height, available_height - 300.f))))
-        {
-            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 100.f);
-            ImGui::TableHeadersRow();
-            for (int index = 0; index < static_cast<int>(PlayerAction::COUNT); ++index)
-            {
-                const auto action = static_cast<PlayerAction>(index);
-                const auto key = static_cast<SDL_Scancode>(active_player->get_assigned_key(action));
-                if (key == SDL_SCANCODE_UNKNOWN)
-                {
-                    continue;
-                }
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextUnformatted(action_label(action));
-                ImGui::TableSetColumnIndex(1);
-                ImGui::TextUnformatted(SDL_GetScancodeName(key));
-            }
-            ImGui::EndTable();
-        }
-        ImGui::TextUnformatted("Mouse Actions");
-        ImGui::BulletText("L Click: Destroy block");
-        ImGui::BulletText("R Click: Build block");
-        ImGui::BulletText("M Click: Copy block type");
-        ImGui::BulletText("Scroll: Cycle block types");
+    (void)available_height;
+    constexpr ImVec4 heading_color{.745f, .863f, .498f, 1.f};
+    ImGui::TextColored(heading_color, "WORLD OVERVIEW");
+    ImGui::Separator();
 
-        ImGui::Separator();
-        ImGui::NewLine();
-        ImGui::NewLine();
-        if (ImGui::Button("Close", menu_button_size()))
+    const auto map = heightmap_library::instance().current();
+    if (map)
+    {
+        ImGui::TextWrapped("%s", map->name.c_str());
+        ImGui::Text("Terrain: %d x %d", map->side, map->side);
+        ImGui::Text("Maximum height: %d", map->max_height);
+        if (map->maze.empty())
         {
-            request_stack_clear();
+            ImGui::TextUnformatted("Maze layout: none");
         }
+        else
+        {
+            ImGui::Text("Maze path: %d steps", map->maze.max_distance);
+        }
+    }
+    else
+    {
+        ImGui::TextUnformatted("No generated world selected.");
+    }
+    ImGui::Text("Saved worlds: %zu", heightmap_library::instance().entries().size());
+
+    ImGui::Separator();
+    ImGui::TextWrapped("Adjust generation settings and preview the terrain here. Enter the editor when you're ready to build in real time.");
+    ImGui::NewLine();
+    if (ImGui::Button("Quit", menu_button_size()))
+    {
+        request_stack_clear();
     }
 }
 
@@ -832,10 +814,24 @@ void menu_state::draw_builder_tab() const noexcept
         params.frequency = frequency;
         params.apply_maze = apply_maze;
         params.maze = configs.maze();
-        params.seed = rng.get_int(0, SEED);
+        params.seed = seed;
         heightmap_library::instance().add(params, get_context().ctx_db);
         rebuild_world_requested = true;
     }
+}
+
+void menu_state::draw_audio_tab() const noexcept
+{
+    auto &&configs = get_context().ctx_player->get_configs();
+    float master = configs.master_volume(), music = configs.music_volume(), sfx = configs.sfx_volume();
+    bool muted = configs.mute_audio();
+    ImGui::Checkbox("Mute All", &muted);
+    ImGui::SliderFloat("Master Volume", &master, 0.f, 1.f);
+    ImGui::SliderFloat("Music Volume", &music, 0.f, 1.f);
+    ImGui::SliderFloat("Effects Volume", &sfx, 0.f, 1.f);
+    configs.master_volume(master).music_volume(music).sfx_volume(sfx).mute_audio(muted);
+    get_context().ctx_sounds->get(SoundIdentifier::LOADING_THEME_SONG)
+        .set_volumes(configs.master_volume(), configs.music_volume(), configs.sfx_volume(), configs.mute_audio());
 }
 
 void menu_state::draw_graphics_tab() const noexcept
@@ -976,6 +972,40 @@ void menu_state::draw_controller_tab() const noexcept
     }
 }
 
+void menu_state::draw_editor_controls() const noexcept
+{
+    auto *active_player = get_context().ctx_player;
+    ImGui::TextUnformatted("Block editing");
+    ImGui::BulletText("Left click: destroy block");
+    ImGui::BulletText("Right click: build block");
+    ImGui::BulletText("Middle click: copy block type");
+    ImGui::BulletText("Scroll: cycle block types");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Keyboard");
+    if (ImGui::BeginTable("##editor_keybinds", 2,
+                          ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+    {
+        ImGui::TableSetupColumn("Action");
+        ImGui::TableSetupColumn("Key");
+        ImGui::TableHeadersRow();
+        for (int index = 0; index < static_cast<int>(PlayerAction::COUNT); ++index)
+        {
+            const auto action = static_cast<PlayerAction>(index);
+            const auto key = static_cast<SDL_Scancode>(active_player->get_assigned_key(action));
+            if (key == SDL_SCANCODE_UNKNOWN)
+            {
+                continue;
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(action_label(action));
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(SDL_GetScancodeName(key));
+        }
+        ImGui::EndTable();
+    }
+}
+
 void menu_state::draw_player_tab() const noexcept
 {
     auto *active_player = get_context().ctx_player;
@@ -1067,34 +1097,46 @@ void menu_state::draw_physics_tab() const noexcept
 
 void menu_state::draw_mode_tabs() const noexcept
 {
-    if (ImGui::BeginTabItem("Builder"))
+    if (ImGui::BeginTabItem("World"))
     {
         draw_builder_tab();
         ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Graphics"))
+    if (ImGui::BeginTabItem("Editor"))
     {
-        draw_graphics_tab();
-        ImGui::EndTabItem();
-    }
-    if (ImGui::BeginTabItem("Camera"))
-    {
-        draw_camera_tab();
-        ImGui::EndTabItem();
-    }
-    if (ImGui::BeginTabItem("Physics"))
-    {
+        draw_player_tab();
+        ImGui::Separator();
+        draw_editor_controls();
+        ImGui::Separator();
         draw_physics_tab();
         ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Controller"))
+    if (ImGui::BeginTabItem("Preferences"))
     {
-        draw_controller_tab();
-        ImGui::EndTabItem();
-    }
-    if (ImGui::BeginTabItem("Player"))
-    {
-        draw_player_tab();
+        if (ImGui::BeginTabBar("##preferences"))
+        {
+            if (ImGui::BeginTabItem("Audio"))
+            {
+                draw_audio_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Graphics"))
+            {
+                draw_graphics_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Camera"))
+            {
+                draw_camera_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Controller"))
+            {
+                draw_controller_tab();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Exports"))
