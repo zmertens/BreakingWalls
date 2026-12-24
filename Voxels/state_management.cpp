@@ -532,6 +532,12 @@ bool editor_state::handle_event(SDL_Event &event) noexcept
     {
         set_mouse_capture(!SDL_GetWindowRelativeMouseMode(get_context().ctx_sdl->window));
     }
+    else if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_G && !event.key.repeat &&
+             !ImGui::GetIO().WantCaptureKeyboard)
+    {
+        set_mouse_capture(false);
+        request_stack_push(StateIdentifier::MENU);
+    }
     else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
              !SDL_GetWindowRelativeMouseMode(get_context().ctx_sdl->window) && !ImGui::GetIO().WantCaptureMouse)
     {
@@ -1151,9 +1157,12 @@ bool menu_state::handle_event(SDL_Event &event) noexcept
     {
         request_stack_clear();
     }
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE)
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_G && !event.key.repeat &&
+        !ImGui::GetIO().WantCaptureKeyboard)
     {
-        get_context().ctx_player->set_active(false);
+        SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, true);
+        get_context().ctx_player->set_active(true);
+        request_stack_pop();
     }
     return event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
 }
