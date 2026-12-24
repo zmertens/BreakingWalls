@@ -201,7 +201,9 @@ struct craft::craft_impl
             const ImGuiIO &io = ImGui::GetIO();
             const bool imgui_wants_keyboard = io.WantCaptureKeyboard;
             const bool imgui_wants_mouse = io.WantCaptureMouse;
-            const bool should_forward_event =
+            const bool dashboard_toggle =
+                event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_G && !event.key.repeat;
+            const bool should_forward_event = dashboard_toggle ||
                 (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP &&
                  event.type != SDL_EVENT_TEXT_INPUT && !imgui_wants_mouse) ||
                 (!imgui_wants_keyboard && !imgui_wants_mouse);

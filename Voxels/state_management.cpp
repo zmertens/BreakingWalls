@@ -534,7 +534,7 @@ bool editor_state::handle_event(SDL_Event &event) noexcept
         set_mouse_capture(!SDL_GetWindowRelativeMouseMode(get_context().ctx_sdl->window));
     }
     else if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_G && !event.key.repeat &&
-             !ImGui::GetIO().WantCaptureKeyboard)
+             !ImGui::GetIO().WantTextInput)
     {
         set_mouse_capture(false);
         request_stack_push(StateIdentifier::MENU);
@@ -1195,7 +1195,7 @@ bool menu_state::handle_event(SDL_Event &event) noexcept
         request_stack_clear();
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_G && !event.key.repeat &&
-        !ImGui::GetIO().WantCaptureKeyboard)
+        !ImGui::GetIO().WantTextInput)
     {
         SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, true);
         get_context().ctx_player->set_active(true);
