@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <ranges>
 #include <stdexcept>
@@ -153,7 +154,33 @@ bool state::draw_menu_button() const noexcept
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav))
     {
-        clicked = ImGui::Button("MENU (PAUSE)");
+        clicked = ImGui::Button("Dashboard (G)");
+        auto *active_player = get_context().ctx_player;
+        const int selected_block = active_player->get_selected_item_index();
+        const auto selected_item = std::ranges::find(item::ITEMS, selected_block);
+        const auto selected_index = selected_item == item::ITEMS.end()
+                                        ? 0
+                                        : static_cast<int>(selected_item - item::ITEMS.begin());
+        ImGui::SameLine();
+        if (ImGui::BeginCombo("Block", item::to_block_name(static_cast<item::BlockType>(selected_block)).data()))
+        {
+            for (std::size_t index = 0; index < item::ITEMS.size(); ++index)
+            {
+                const int block = item::ITEMS[index];
+                const bool selected = static_cast<int>(index) == selected_index;
+                if (ImGui::Selectable(item::to_block_name(static_cast<item::BlockType>(block)).data(), selected))
+                {
+                    active_player->set_selected_item_index(static_cast<std::int32_t>(index));
+                }
+                if (selected)
+                {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::TextUnformatted("L: destroy  |  R: build  |  M: sample");
+        ImGui::TextUnformatted("Scroll: change block  |  G: dashboard  |  Esc: cursor");
     }
     ImGui::End();
     return clicked;
@@ -397,6 +424,7 @@ bool loading_state::update(float, mazes::randomizer &) noexcept
     if (resources_loaded)
     {
         request_stack_pop();
+        request_stack_push(StateIdentifier::MENU);
     }
     return true;
 }
@@ -521,11 +549,21 @@ bool editor_state::handle_event(SDL_Event &event) noexcept
     {
         request_stack_clear();
     }
+    if (!get_stack().is_top(this) && event.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+    {
+        return true;
+    }
 
     auto *p{get_context().ctx_player};
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE && !event.key.repeat)
     {
         set_mouse_capture(!SDL_GetWindowRelativeMouseMode(get_context().ctx_sdl->window));
+    }
+    else if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_G && !event.key.repeat &&
+             !ImGui::GetIO().WantTextInput)
+    {
+        set_mouse_capture(false);
+        request_stack_push(StateIdentifier::MENU);
     }
     else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
              !SDL_GetWindowRelativeMouseMode(get_context().ctx_sdl->window) && !ImGui::GetIO().WantCaptureMouse)
@@ -589,7 +627,9 @@ static ImVec2 menu_button_size() noexcept
 
 void menu_state::draw_heading() const noexcept
 {
-    if (ImGui::Button("Resume", menu_button_size()))
+    ImGui::TextUnformatted("WORLD DASHBOARD");
+    ImGui::SameLine();
+    if (ImGui::Button("Enter Editor (G)", menu_button_size()))
     {
         SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, true);
         get_context().ctx_player->set_active(true);
@@ -597,32 +637,20 @@ void menu_state::draw_heading() const noexcept
     }
 }
 
-void menu_state::draw_content(player *, player_configs &configs, float content_width, float available_height) const noexcept
+void menu_state::draw_content(float content_width, float available_height) const noexcept
 {
     ImGui::BeginChild("##content", ImVec2(content_width, available_height), ImGuiChildFlags_Borders);
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * golden_minor_ratio);
     if (ImGui::BeginTabBar("##tabs"))
     {
         draw_mode_tabs();
-        if (ImGui::BeginTabItem("Audio"))
-        {
-            float master = configs.master_volume(), music = configs.music_volume(), sfx = configs.sfx_volume();
-            bool muted = configs.mute_audio();
-            ImGui::Checkbox("Mute All", &muted);
-            ImGui::SliderFloat("Master Volume", &master, 0.f, 1.f);
-            ImGui::SliderFloat("Music Volume", &music, 0.f, 1.f);
-            ImGui::SliderFloat("Effects Volume", &sfx, 0.f, 1.f);
-            configs.master_volume(master).music_volume(music).sfx_volume(sfx).mute_audio(muted);
-            get_context().ctx_sounds->get(SoundIdentifier::LOADING_THEME_SONG).set_volumes(configs.master_volume(), configs.music_volume(), configs.sfx_volume(), configs.mute_audio());
-            ImGui::EndTabItem();
-        }
         ImGui::EndTabBar();
     }
     ImGui::PopItemWidth();
     ImGui::EndChild();
 }
 
-void menu_state::draw_menu(player *p, player_configs &configs) const noexcept
+void menu_state::draw_menu() const noexcept
 {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
@@ -640,12 +668,12 @@ void menu_state::draw_menu(player *p, player_configs &configs) const noexcept
         const float content_width = std::max(1.f, available_width - sidebar_width - style.ItemSpacing.x);
         const float available_height = ImGui::GetContentRegionAvail().y;
         ImGui::BeginChild("##sidebar", ImVec2(sidebar_width, available_height), ImGuiChildFlags_Borders);
-        draw_mode_sidebar(available_height);
+        draw_mode_sidebar();
         ImGui::Separator();
         ImGui::EndChild();
         ImGui::SameLine();
 
-        draw_content(p, configs, content_width, available_height);
+        draw_content(content_width, available_height);
     }
     ImGui::End();
 }
@@ -659,7 +687,7 @@ void menu_state::draw() const noexcept
     ImGui::GetIO().FontGlobalScale = configs.gui_font_scale();
     ImGui::PushFont(ctx.ctx_fonts->get(static_cast<FontIdentifier>(active_player->get_font_index())).get());
 
-    draw_menu(active_player, configs);
+    draw_menu();
 
     ImGui::PopFont();
 }
@@ -677,53 +705,46 @@ bool menu_state::update(float, mazes::randomizer &) noexcept
     return false;
 }
 
-void menu_state::draw_mode_sidebar(const float available_height) const noexcept
+void menu_state::draw_mode_sidebar() const noexcept
 {
-    auto *active_player = get_context().ctx_player;
-    {
-        constexpr ImVec4 heading_color{.745f, .863f, .498f, 1.f};
-        constexpr auto TITLE{"{Breaking Walls {gamedev}}"};
-        ImGui::TextColored(heading_color, "%s\n", TITLE);
-        ImGui::NewLine();
-        ImGui::Separator();
-        ImGui::TextUnformatted("Key Bindings");
-        const float row_height = ImGui::GetFrameHeightWithSpacing();
-        if (ImGui::BeginTable("##keybinds", 2,
-                              ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
-                              ImVec2(-1.f, std::max(3.f * row_height, available_height - 300.f))))
-        {
-            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 100.f);
-            ImGui::TableHeadersRow();
-            for (int index = 0; index < static_cast<int>(PlayerAction::COUNT); ++index)
-            {
-                const auto action = static_cast<PlayerAction>(index);
-                const auto key = static_cast<SDL_Scancode>(active_player->get_assigned_key(action));
-                if (key == SDL_SCANCODE_UNKNOWN)
-                {
-                    continue;
-                }
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextUnformatted(action_label(action));
-                ImGui::TableSetColumnIndex(1);
-                ImGui::TextUnformatted(SDL_GetScancodeName(key));
-            }
-            ImGui::EndTable();
-        }
-        ImGui::TextUnformatted("Mouse Actions");
-        ImGui::BulletText("L Click: Destroy block");
-        ImGui::BulletText("R Click: Build block");
-        ImGui::BulletText("M Click: Copy block type");
-        ImGui::BulletText("Scroll: Cycle block types");
+    constexpr ImVec4 heading_color{.745f, .863f, .498f, 1.f};
+    ImGui::TextColored(heading_color, "WORLD OVERVIEW");
+    ImGui::Separator();
 
-        ImGui::Separator();
-        ImGui::NewLine();
-        ImGui::NewLine();
-        if (ImGui::Button("Close", menu_button_size()))
+    const auto map = heightmap_library::instance().current();
+    if (map)
+    {
+        ImGui::Text("World: %s", map->name.c_str());
+        const auto seed_separator = map->name.find_last_of(' ');
+        if (seed_separator != std::string::npos)
         {
-            request_stack_clear();
+            ImGui::Text("Seed: %s", map->name.c_str() + seed_separator + 1);
         }
+        ImGui::Text("Terrain: %d x %d columns", map->side, map->side);
+        ImGui::Text("Max column: %d / %d", m_preview_max_column_height, map->max_height);
+        ImGui::Text("Average elevation: %.2f", m_preview_mean_elevation);
+        if (map->maze.empty())
+        {
+            ImGui::TextUnformatted("Maze layout: none");
+        }
+        else
+        {
+            ImGui::Text("Maze: %d x %d · %d path steps",
+                        map->maze.width, map->maze.height, map->maze.max_distance);
+        }
+    }
+    else
+    {
+        ImGui::TextUnformatted("No generated world selected.");
+    }
+    ImGui::Text("Saved worlds: %zu", heightmap_library::instance().entries().size());
+
+    ImGui::Separator();
+    ImGui::TextWrapped("Adjust generation settings and preview the terrain here. Enter the editor when you're ready to build in real time.");
+    ImGui::NewLine();
+    if (ImGui::Button("Quit", menu_button_size()))
+    {
+        request_stack_clear();
     }
 }
 
@@ -739,11 +760,15 @@ void menu_state::draw_heightmap_preview() const noexcept
     {
         // Top-down view: material colour of each column, shaded by elevation.
         std::vector<unsigned char> pixels(static_cast<std::size_t>(map->side) * static_cast<std::size_t>(map->side) * 4);
+        double elevation_sum = 0.0;
+        m_preview_max_column_height = 0;
         for (int z = 0; z < map->side; ++z)
         {
             for (int x = 0; x < map->side; ++x)
             {
                 const float e = map->elevation(x, z);
+                elevation_sum += e;
+                m_preview_max_column_height = std::max(m_preview_max_column_height, map->column_height(x, z));
                 const auto &kd = heightmap::material_for(e).kd;
                 const float shade = 0.65f + 0.35f * e;
                 auto *px = &pixels[(static_cast<std::size_t>(z) * static_cast<std::size_t>(map->side) + static_cast<std::size_t>(x)) * 4];
@@ -754,6 +779,8 @@ void menu_state::draw_heightmap_preview() const noexcept
                 px[3] = 255;
             }
         }
+        m_preview_mean_elevation = static_cast<float>(elevation_sum /
+                                                       static_cast<double>(map->data.size()));
         if (!m_preview_texture)
         {
             glGenTextures(1, &m_preview_texture);
@@ -805,6 +832,11 @@ void menu_state::draw_builder_tab() const noexcept
     ImGui::SliderInt("Columns", &columns, 2, COLUMNS);
     ImGui::SliderInt("Levels", &levels, 1, LEVELS);
     ImGui::SliderInt("Seed", &seed, 0, SEED);
+    ImGui::SameLine();
+    if (ImGui::Button("Randomize##world_seed"))
+    {
+        seed = rng.get_int(0, SEED);
+    }
     if (ImGui::BeginCombo("Algorithm", m_selected_algo.c_str()))
     {
         for (const auto &algorithm : algo_list)
@@ -832,10 +864,34 @@ void menu_state::draw_builder_tab() const noexcept
         params.frequency = frequency;
         params.apply_maze = apply_maze;
         params.maze = configs.maze();
-        params.seed = rng.get_int(0, SEED);
+        params.seed = seed;
+        const auto generation_started = std::chrono::steady_clock::now();
         heightmap_library::instance().add(params, get_context().ctx_db);
+        m_last_generation_ms = std::chrono::duration<double, std::milli>(
+                                   std::chrono::steady_clock::now() - generation_started)
+                                   .count();
+        m_last_generated_seed = seed;
+        m_has_generation_feedback = true;
         rebuild_world_requested = true;
     }
+    if (m_has_generation_feedback)
+    {
+        ImGui::Text("Generated seed %d in %.1f ms", m_last_generated_seed, m_last_generation_ms);
+    }
+}
+
+void menu_state::draw_audio_tab() const noexcept
+{
+    auto &&configs = get_context().ctx_player->get_configs();
+    float master = configs.master_volume(), music = configs.music_volume(), sfx = configs.sfx_volume();
+    bool muted = configs.mute_audio();
+    ImGui::Checkbox("Mute All", &muted);
+    ImGui::SliderFloat("Master Volume", &master, 0.f, 1.f);
+    ImGui::SliderFloat("Music Volume", &music, 0.f, 1.f);
+    ImGui::SliderFloat("Effects Volume", &sfx, 0.f, 1.f);
+    configs.master_volume(master).music_volume(music).sfx_volume(sfx).mute_audio(muted);
+    get_context().ctx_sounds->get(SoundIdentifier::LOADING_THEME_SONG)
+        .set_volumes(configs.master_volume(), configs.music_volume(), configs.sfx_volume(), configs.mute_audio());
 }
 
 void menu_state::draw_graphics_tab() const noexcept
@@ -976,6 +1032,40 @@ void menu_state::draw_controller_tab() const noexcept
     }
 }
 
+void menu_state::draw_editor_controls() const noexcept
+{
+    auto *active_player = get_context().ctx_player;
+    ImGui::TextUnformatted("Block editing");
+    ImGui::BulletText("Left click: destroy block");
+    ImGui::BulletText("Right click: build block");
+    ImGui::BulletText("Middle click: copy block type");
+    ImGui::BulletText("Scroll: cycle block types");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Keyboard");
+    if (ImGui::BeginTable("##editor_keybinds", 2,
+                          ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+    {
+        ImGui::TableSetupColumn("Action");
+        ImGui::TableSetupColumn("Key");
+        ImGui::TableHeadersRow();
+        for (int index = 0; index < static_cast<int>(PlayerAction::COUNT); ++index)
+        {
+            const auto action = static_cast<PlayerAction>(index);
+            const auto key = static_cast<SDL_Scancode>(active_player->get_assigned_key(action));
+            if (key == SDL_SCANCODE_UNKNOWN)
+            {
+                continue;
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(action_label(action));
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(SDL_GetScancodeName(key));
+        }
+        ImGui::EndTable();
+    }
+}
+
 void menu_state::draw_player_tab() const noexcept
 {
     auto *active_player = get_context().ctx_player;
@@ -1067,34 +1157,54 @@ void menu_state::draw_physics_tab() const noexcept
 
 void menu_state::draw_mode_tabs() const noexcept
 {
-    if (ImGui::BeginTabItem("Builder"))
+    if (ImGui::BeginTabItem("World"))
     {
         draw_builder_tab();
         ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Graphics"))
+    if (ImGui::BeginTabItem("Editor"))
     {
-        draw_graphics_tab();
+        ImGui::TextUnformatted("Press G to return to the dashboard. Esc toggles mouse capture.");
+        if (ImGui::CollapsingHeader("World and player", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            draw_player_tab();
+        }
+        if (ImGui::CollapsingHeader("Block editing", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            draw_editor_controls();
+        }
+        if (ImGui::CollapsingHeader("Physics sandbox"))
+        {
+            draw_physics_tab();
+        }
         ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Camera"))
+    if (ImGui::BeginTabItem("Preferences"))
     {
-        draw_camera_tab();
-        ImGui::EndTabItem();
-    }
-    if (ImGui::BeginTabItem("Physics"))
-    {
-        draw_physics_tab();
-        ImGui::EndTabItem();
-    }
-    if (ImGui::BeginTabItem("Controller"))
-    {
-        draw_controller_tab();
-        ImGui::EndTabItem();
-    }
-    if (ImGui::BeginTabItem("Player"))
-    {
-        draw_player_tab();
+        if (ImGui::BeginTabBar("##preferences"))
+        {
+            if (ImGui::BeginTabItem("Audio"))
+            {
+                draw_audio_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Graphics"))
+            {
+                draw_graphics_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Camera"))
+            {
+                draw_camera_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Controller"))
+            {
+                draw_controller_tab();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Exports"))
@@ -1110,9 +1220,12 @@ bool menu_state::handle_event(SDL_Event &event) noexcept
     {
         request_stack_clear();
     }
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE)
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_G && !event.key.repeat &&
+        !ImGui::GetIO().WantTextInput)
     {
-        get_context().ctx_player->set_active(false);
+        SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, true);
+        get_context().ctx_player->set_active(true);
+        request_stack_pop();
     }
     return event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
 }

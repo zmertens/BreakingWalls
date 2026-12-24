@@ -191,19 +191,21 @@ public:
     [[nodiscard]] bool is_ready_to_rebuild_world() const noexcept;
 
 private:
-    void draw_mode_sidebar(float available_height) const noexcept;
+    void draw_mode_sidebar() const noexcept;
     void draw_builder_tab() const noexcept;
+    void draw_audio_tab() const noexcept;
     void draw_graphics_tab() const noexcept;
     void draw_camera_tab() const noexcept;
     void draw_controller_tab() const noexcept;
+    void draw_editor_controls() const noexcept;
     void draw_physics_tab() const noexcept;
     void draw_player_tab() const noexcept;
     void draw_exports_tab() const noexcept;
     void draw_mode_tabs() const noexcept;
     void draw_heightmap_preview() const noexcept;
     void draw_heading() const noexcept;
-    void draw_content(player *p, player_configs &configs, float content_width, float available_height) const noexcept;
-    void draw_menu(player *p, player_configs &configs) const noexcept;
+    void draw_content(float content_width, float available_height) const noexcept;
+    void draw_menu() const noexcept;
 
     std::list<std::string> algo_list;
     mutable std::string m_selected_algo;
@@ -212,6 +214,11 @@ private:
     mutable bool rebuild_world_requested{false};
     mutable unsigned int m_preview_texture{0};
     mutable std::shared_ptr<const heightmap> m_preview_source;
+    mutable int m_preview_max_column_height{};
+    mutable float m_preview_mean_elevation{};
+    mutable bool m_has_generation_feedback{false};
+    mutable int m_last_generated_seed{};
+    mutable double m_last_generation_ms{};
 };
 
 #endif // STATE_MANAGEMENT_H
