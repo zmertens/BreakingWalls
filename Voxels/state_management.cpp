@@ -154,7 +154,33 @@ bool state::draw_menu_button() const noexcept
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav))
     {
-        clicked = ImGui::Button("WORLD DASHBOARD (G)");
+        clicked = ImGui::Button("Dashboard (G)");
+        auto *active_player = get_context().ctx_player;
+        const int selected_block = active_player->get_selected_item_index();
+        const auto selected_item = std::ranges::find(item::ITEMS, selected_block);
+        const auto selected_index = selected_item == item::ITEMS.end()
+                                        ? 0
+                                        : static_cast<int>(selected_item - item::ITEMS.begin());
+        ImGui::SameLine();
+        if (ImGui::BeginCombo("Block", item::to_block_name(static_cast<item::BlockType>(selected_block)).data()))
+        {
+            for (std::size_t index = 0; index < item::ITEMS.size(); ++index)
+            {
+                const int block = item::ITEMS[index];
+                const bool selected = static_cast<int>(index) == selected_index;
+                if (ImGui::Selectable(item::to_block_name(static_cast<item::BlockType>(block)).data(), selected))
+                {
+                    active_player->set_selected_item_index(static_cast<std::int32_t>(index));
+                }
+                if (selected)
+                {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::TextUnformatted("L: destroy  |  R: build  |  M: sample");
+        ImGui::TextUnformatted("Scroll: change block  |  G: dashboard  |  Esc: cursor");
     }
     ImGui::End();
     return clicked;
