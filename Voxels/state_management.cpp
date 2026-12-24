@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <ranges>
 #include <stdexcept>
@@ -153,7 +154,7 @@ bool state::draw_menu_button() const noexcept
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav))
     {
-        clicked = ImGui::Button("WORLD DASHBOARD");
+        clicked = ImGui::Button("WORLD DASHBOARD (G)");
     }
     ImGui::End();
     return clicked;
@@ -602,7 +603,7 @@ void menu_state::draw_heading() const noexcept
 {
     ImGui::TextUnformatted("WORLD DASHBOARD");
     ImGui::SameLine();
-    if (ImGui::Button("Enter Editor", menu_button_size()))
+    if (ImGui::Button("Enter Editor (G)", menu_button_size()))
     {
         SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, true);
         get_context().ctx_player->set_active(true);
@@ -687,16 +688,23 @@ void menu_state::draw_mode_sidebar() const noexcept
     const auto map = heightmap_library::instance().current();
     if (map)
     {
-        ImGui::TextWrapped("%s", map->name.c_str());
-        ImGui::Text("Terrain: %d x %d", map->side, map->side);
-        ImGui::Text("Maximum height: %d", map->max_height);
+        ImGui::Text("World: %s", map->name.c_str());
+        const auto seed_separator = map->name.find_last_of(' ');
+        if (seed_separator != std::string::npos)
+        {
+            ImGui::Text("Seed: %s", map->name.c_str() + seed_separator + 1);
+        }
+        ImGui::Text("Terrain: %d x %d columns", map->side, map->side);
+        ImGui::Text("Max column: %d / %d", m_preview_max_column_height, map->max_height);
+        ImGui::Text("Average elevation: %.2f", m_preview_mean_elevation);
         if (map->maze.empty())
         {
             ImGui::TextUnformatted("Maze layout: none");
         }
         else
         {
-            ImGui::Text("Maze path: %d steps", map->maze.max_distance);
+            ImGui::Text("Maze: %d x %d · %d path steps",
+                        map->maze.width, map->maze.height, map->maze.max_distance);
         }
     }
     else
@@ -726,11 +734,15 @@ void menu_state::draw_heightmap_preview() const noexcept
     {
         // Top-down view: material colour of each column, shaded by elevation.
         std::vector<unsigned char> pixels(static_cast<std::size_t>(map->side) * static_cast<std::size_t>(map->side) * 4);
+        double elevation_sum = 0.0;
+        m_preview_max_column_height = 0;
         for (int z = 0; z < map->side; ++z)
         {
             for (int x = 0; x < map->side; ++x)
             {
                 const float e = map->elevation(x, z);
+                elevation_sum += e;
+                m_preview_max_column_height = std::max(m_preview_max_column_height, map->column_height(x, z));
                 const auto &kd = heightmap::material_for(e).kd;
                 const float shade = 0.65f + 0.35f * e;
                 auto *px = &pixels[(static_cast<std::size_t>(z) * static_cast<std::size_t>(map->side) + static_cast<std::size_t>(x)) * 4];
@@ -741,6 +753,8 @@ void menu_state::draw_heightmap_preview() const noexcept
                 px[3] = 255;
             }
         }
+        m_preview_mean_elevation = static_cast<float>(elevation_sum /
+                                                       static_cast<double>(map->data.size()));
         if (!m_preview_texture)
         {
             glGenTextures(1, &m_preview_texture);
@@ -792,6 +806,11 @@ void menu_state::draw_builder_tab() const noexcept
     ImGui::SliderInt("Columns", &columns, 2, COLUMNS);
     ImGui::SliderInt("Levels", &levels, 1, LEVELS);
     ImGui::SliderInt("Seed", &seed, 0, SEED);
+    ImGui::SameLine();
+    if (ImGui::Button("Randomize##world_seed"))
+    {
+        seed = rng.get_int(0, SEED);
+    }
     if (ImGui::BeginCombo("Algorithm", m_selected_algo.c_str()))
     {
         for (const auto &algorithm : algo_list)
@@ -820,8 +839,18 @@ void menu_state::draw_builder_tab() const noexcept
         params.apply_maze = apply_maze;
         params.maze = configs.maze();
         params.seed = seed;
+        const auto generation_started = std::chrono::steady_clock::now();
         heightmap_library::instance().add(params, get_context().ctx_db);
+        m_last_generation_ms = std::chrono::duration<double, std::milli>(
+                                   std::chrono::steady_clock::now() - generation_started)
+                                   .count();
+        m_last_generated_seed = seed;
+        m_has_generation_feedback = true;
         rebuild_world_requested = true;
+    }
+    if (m_has_generation_feedback)
+    {
+        ImGui::Text("Generated seed %d in %.1f ms", m_last_generated_seed, m_last_generation_ms);
     }
 }
 
@@ -1109,11 +1138,19 @@ void menu_state::draw_mode_tabs() const noexcept
     }
     if (ImGui::BeginTabItem("Editor"))
     {
-        draw_player_tab();
-        ImGui::Separator();
-        draw_editor_controls();
-        ImGui::Separator();
-        draw_physics_tab();
+        ImGui::TextUnformatted("Press G to return to the dashboard. Esc toggles mouse capture.");
+        if (ImGui::CollapsingHeader("World and player", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            draw_player_tab();
+        }
+        if (ImGui::CollapsingHeader("Block editing", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            draw_editor_controls();
+        }
+        if (ImGui::CollapsingHeader("Physics sandbox"))
+        {
+            draw_physics_tab();
+        }
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Preferences"))

@@ -214,6 +214,11 @@ private:
     mutable bool rebuild_world_requested{false};
     mutable unsigned int m_preview_texture{0};
     mutable std::shared_ptr<const heightmap> m_preview_source;
+    mutable int m_preview_max_column_height{};
+    mutable float m_preview_mean_elevation{};
+    mutable bool m_has_generation_feedback{false};
+    mutable int m_last_generated_seed{};
+    mutable double m_last_generation_ms{};
 };
 
 #endif // STATE_MANAGEMENT_H
