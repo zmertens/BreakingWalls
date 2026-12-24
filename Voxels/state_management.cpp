@@ -604,7 +604,7 @@ void menu_state::draw_heading() const noexcept
     }
 }
 
-void menu_state::draw_content(player *, player_configs &configs, float content_width, float available_height) const noexcept
+void menu_state::draw_content(float content_width, float available_height) const noexcept
 {
     ImGui::BeginChild("##content", ImVec2(content_width, available_height), ImGuiChildFlags_Borders);
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * golden_minor_ratio);
@@ -617,7 +617,7 @@ void menu_state::draw_content(player *, player_configs &configs, float content_w
     ImGui::EndChild();
 }
 
-void menu_state::draw_menu(player *p, player_configs &configs) const noexcept
+void menu_state::draw_menu() const noexcept
 {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
@@ -635,12 +635,12 @@ void menu_state::draw_menu(player *p, player_configs &configs) const noexcept
         const float content_width = std::max(1.f, available_width - sidebar_width - style.ItemSpacing.x);
         const float available_height = ImGui::GetContentRegionAvail().y;
         ImGui::BeginChild("##sidebar", ImVec2(sidebar_width, available_height), ImGuiChildFlags_Borders);
-        draw_mode_sidebar(available_height);
+        draw_mode_sidebar();
         ImGui::Separator();
         ImGui::EndChild();
         ImGui::SameLine();
 
-        draw_content(p, configs, content_width, available_height);
+        draw_content(content_width, available_height);
     }
     ImGui::End();
 }
@@ -654,7 +654,7 @@ void menu_state::draw() const noexcept
     ImGui::GetIO().FontGlobalScale = configs.gui_font_scale();
     ImGui::PushFont(ctx.ctx_fonts->get(static_cast<FontIdentifier>(active_player->get_font_index())).get());
 
-    draw_menu(active_player, configs);
+    draw_menu();
 
     ImGui::PopFont();
 }
@@ -672,9 +672,8 @@ bool menu_state::update(float, mazes::randomizer &) noexcept
     return false;
 }
 
-void menu_state::draw_mode_sidebar(const float available_height) const noexcept
+void menu_state::draw_mode_sidebar() const noexcept
 {
-    (void)available_height;
     constexpr ImVec4 heading_color{.745f, .863f, .498f, 1.f};
     ImGui::TextColored(heading_color, "WORLD OVERVIEW");
     ImGui::Separator();
