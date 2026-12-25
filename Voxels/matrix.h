@@ -10,7 +10,7 @@ public:
         3.14159265358979323846f;
 #else
 #include <cmath>
-    M_PI
+    M_PI;
 #endif
 
     static constexpr float to_degrees(const float radians) noexcept
