@@ -20,10 +20,10 @@ public:
     /// Returns true if an export is currently in progress (started but not yet ready).
     [[nodiscard]] bool is_running() const noexcept;
 
-    /// Returns true if the async export has finished. Returns false if no export was started.
+    /// Returns true if the async export has finished, including after its result is cached.
     [[nodiscard]] bool is_ready() const noexcept;
 
-    /// Retrieve the result (waits if not yet done, caches it afterwards).
+    /// Return the cached result, or an empty string if the export is not ready.
     [[nodiscard]] std::string get_result() noexcept;
 
     /// Download-availability flag, tracked per exporter instance.
@@ -32,6 +32,7 @@ public:
 
 private:
     bool m_download_ready{false};
+    bool m_result_cached{false};
     std::future<std::string> m_future;
     std::string m_cached;
 };

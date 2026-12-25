@@ -1,7 +1,6 @@
 #ifndef GEOMETRIES_H
 #define GEOMETRIES_H
 
-#include <cstdint>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -48,7 +47,8 @@ public:
     static void create_voxel_world(const std::function<void(craft_map *, int, int, int, int)> &setter,
                                    craft_map *m, const int p, const int q, const int chunk_size,
                                    float player_x, float player_z,
-                                   float flatten_radius, const heightmap *constrained, bool include_decorations) noexcept;
+                                   float flatten_radius, const heightmap *constrained, bool include_decorations,
+                                   bool include_clouds = true) noexcept;
 
 private:
     static int _make_sphere(

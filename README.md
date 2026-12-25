@@ -6,6 +6,10 @@ Breaking Walls is a 3D climbing game with voxel-engine-like features. It require
 
 ### World Navigation
 
+Voxel edits and signs are saved separately for each heightmap. Existing edits from databases created before world-specific saves are assigned to the most recently saved heightmap; if none exists, they are retained until the first heightmap is created. Older versions cannot safely use the migrated database.
+
+New maze worlds also save their layout, so their paths and physics are restored on reload. Older saves contain no maze layout and cannot recover their original maze physics; generate a new maze world to use it.
+
 ### Scoring and Obstacles
 
 ### Penalties
@@ -27,7 +31,13 @@ Run `Breaking_Walls_App` from the matching configuration output directory under 
 
 Application sources use compiler warnings; set `BREAKING_WALLS_WARNINGS_AS_ERRORS=ON` to make them errors. Separate native GCC/Clang Debug builds can enable `BREAKING_WALLS_SANITIZE=ON` (ASan/UBSan) or `BREAKING_WALLS_THREAD_SANITIZE=ON` (TSan). `BREAKING_WALLS_COVERAGE=ON` enables GCC coverage instrumentation. These modes are mutually exclusive and instrument the executable's sources, not separately built dependencies.
 
-CI builds these configurations on an advisory basis only. There are currently no automated tests: sanitizer findings and coverage data require running the application, and no coverage threshold is enforced.
+CI builds these configurations on an advisory basis only. To run the headless desktop tests after building, use:
+
+```sh
+ctest --test-dir build-ninja -C Debug --output-on-failure
+```
+
+Set `BUILD_TESTING=OFF` to omit the test targets. Sanitizer findings and coverage data also require running the application, and no coverage threshold is enforced.
 
 The project version is set by `BREAKING_WALLS_VERSION` in the root CMake file; CI checks version tags against it. The pinned MazeBuilder version predates its generated build metadata: upgrading it requires updating the `mazes::buildinfo` use in `Voxels/craft.cpp` and checking the newer API and WebAssembly thread behavior.
 

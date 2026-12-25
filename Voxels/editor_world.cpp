@@ -7,6 +7,7 @@
 #include <MazeBuilder/runtime_app.h>
 
 #include "db_manager.h"
+#include "geometries.h"
 #include "item.h"
 #include "matrix.h"
 #include "particle_system.h"
@@ -15,6 +16,7 @@
 #include "resource_manager.h"
 #include "sdl_gl_helper.h"
 #include "shader.h"
+#include "voxel_collision.h"
 
 #if defined(__EMSCRIPTEN__)
 #include <GLES3/gl3.h>
@@ -470,8 +472,6 @@ void editor_world::draw() const noexcept
         render_crosshairs();
     }
 
-    render_ticker(world_textures.get(TextureIdentifier::BITMAP_FONT).gl_texture);
-
     const auto &configs{active_player->get_configs()};
     const float bloom_str = configs.use_bloom_effect() ? configs.exposure_val() : 0.0f;
     // Pixelate the frame more strongly as the player nears the wall, blending terrain into ocean.
@@ -557,8 +557,6 @@ void editor_world::update_player_body(const float dt_seconds) noexcept
 void editor_world::update_physics(const float delta_time) noexcept
 {
     update_player_body(delta_time / 1000.0f);
-    if (!B3_IS_NON_NULL(m_physics_world))
-        return;
     const float dt_seconds = delta_time / 1000.0f;
     if (m_physics_reset_requested)
     {
@@ -566,7 +564,11 @@ void editor_world::update_physics(const float delta_time) noexcept
         m_physics_reset_requested = false;
         m_add_physics_block_requested = false;
         m_add_physics_sphere_requested = false;
+        if (!B3_IS_NON_NULL(m_physics_world))
+            return;
     }
+    if (!B3_IS_NON_NULL(m_physics_world))
+        return;
     if (m_physics_jolt_requested)
     {
         jolt_physics_blocks();
@@ -582,35 +584,71 @@ void editor_world::update_physics(const float delta_time) noexcept
         add_physics_object(true);
         m_add_physics_sphere_requested = false;
     }
-    if (!m_physics_paused && std::isfinite(dt_seconds) && dt_seconds > 0.0f)
+    for (const auto key : m_dirty_physics_terrain)
     {
-        // One variable-length step per frame: catch-up loops make slow frames slower.
-        const float step = std::min(dt_seconds, 1.0f / 30.0f);
+        const auto &region = m_physics_terrain.at(key);
+        rebuild_physics_terrain(region.p, region.q);
+    }
+    m_dirty_physics_terrain.clear();
+    if (m_physics_paused || !std::isfinite(dt_seconds) || dt_seconds <= 0.0f)
+    {
+        if (m_physics_paused)
+            m_physics_accumulator = 0.0f;
+        return;
+    }
+    const int steps = maze_physics_steps(dt_seconds, m_physics_accumulator);
+    for (int step_index = 0; step_index < steps; ++step_index)
+    {
         const auto t0 = SDL_GetPerformanceCounter();
         sync_physics_player();
-        b3World_Step(m_physics_world, step, 2);
+        steer_physics_objects(PHYSICS_STEP);
+        b3World_Step(m_physics_world, PHYSICS_STEP, 2);
         const auto t1 = SDL_GetPerformanceCounter();
-        // Bodies that leave the map are dropped back in rather than blocked by walls.
-        if (++m_physics_step_counter % 8 == 0)
-        {
-            const auto side = static_cast<float>(world_heightmap->side);
-            for (std::size_t i = 0; i < m_physics_objects.size(); ++i)
-            {
-                const auto at = b3Body_GetPosition(m_physics_objects[i].body);
-                if (at.y < -6.0f || at.x < -1.0f || at.x > side || at.z < -1.0f || at.z > side)
-                {
-                    const auto spawn = distance_spawn(i);
-                    b3Body_SetTransform(m_physics_objects[i].body, {spawn[0], spawn[1], spawn[2]}, b3Quat_identity);
-                    b3Body_SetLinearVelocity(m_physics_objects[i].body, {0.0f, 0.0f, 0.0f});
-                    b3Body_SetAngularVelocity(m_physics_objects[i].body, {0.0f, 0.0f, 0.0f});
-                }
-            }
-        }
+        ++m_physics_step_counter;
         const auto contacts = b3World_GetContactEvents(m_physics_world);
         m_physics_impact_count += static_cast<std::uint64_t>(contacts.hitCount);
         const auto &listener = active_player->pos;
         for (const auto &hit : std::span{contacts.hitEvents, static_cast<std::size_t>(contacts.hitCount)})
         {
+            if (m_bump_cooldown <= 0.0f && b3Shape_IsValid(hit.shapeIdA) && b3Shape_IsValid(hit.shapeIdB))
+            {
+                const auto body_a = b3Shape_GetBody(hit.shapeIdA), body_b = b3Shape_GetBody(hit.shapeIdB);
+                const bool player_a = B3_ID_EQUALS(body_a, m_physics_player);
+                const bool player_b = B3_ID_EQUALS(body_b, m_physics_player);
+                if (player_a != player_b)
+                {
+                    const auto other = player_a ? body_b : body_a;
+                    if (b3Body_GetType(other) == b3_dynamicBody)
+                    {
+                        const auto push = dynamic_player_push(hit.normal.x, hit.normal.z, player_a, hit.approachSpeed,
+                                                              active_player->vel.vx, active_player->vel.vz);
+                        if (push[0] != 0.0f || push[1] != 0.0f)
+                        {
+                            active_player->vel.vx += push[0];
+                            active_player->vel.vz += push[1];
+                            active_player->rumble(0.3f, 0.5f, 100);
+                            spawn_particles(listener.x, listener.y - 0.5f, listener.z, 8, particle_system::kind::SPARK);
+                            m_bump_cooldown = 0.4f;
+                        }
+                    }
+                    if (m_physics_step_counter % 8 == 0)
+                    {
+                        const auto side = static_cast<float>(world_heightmap->side);
+                        for (std::size_t i = 0; i < m_physics_objects.size(); ++i)
+                        {
+                            const auto at = b3Body_GetPosition(m_physics_objects[i].body);
+                            if (at.y < -6.0f || at.x < -1.0f || at.x > side || at.z < -1.0f || at.z > side)
+                            {
+                                const auto spawn = distance_spawn(i);
+                                b3Body_SetTransform(m_physics_objects[i].body, {spawn[0], spawn[1], spawn[2]}, b3Quat_identity);
+                                b3Body_SetLinearVelocity(m_physics_objects[i].body, {0.0f, 0.0f, 0.0f});
+                                b3Body_SetAngularVelocity(m_physics_objects[i].body, {0.0f, 0.0f, 0.0f});
+                                m_physics_objects[i].motion = {initial_maze_distance(i, world_heightmap->maze.max_distance), 1};
+                            }
+                        }
+                    }
+                }
+            }
             const float px = static_cast<float>(hit.point.x), pz = static_cast<float>(hit.point.z);
             const std::array<float, 3> world_point{m_physics_origin_x + m_physics_right_x * px - m_physics_right_z * pz,
                                                    static_cast<float>(hit.point.y),
@@ -627,10 +665,10 @@ void editor_world::update_physics(const float delta_time) noexcept
         m_physics_step_ticks += t1 - t0;
         if (m_physics_step_counter % 120 == 0)
         {
-            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "b3World_Step avg %.3f ms over 120 steps (%zu bodies)",
+            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "b3World_Step avg %.3f ms over 120 steps (%llu bodies)",
                          static_cast<double>(m_physics_step_ticks) * 1000.0 /
                              static_cast<double>(SDL_GetPerformanceFrequency()) / 120.0,
-                         m_physics_objects.size());
+                         static_cast<unsigned long long>(m_physics_objects.size()));
             m_physics_step_ticks = 0;
         }
     }
@@ -676,6 +714,11 @@ void editor_world::reset_physics() noexcept
     destroy_physics();
     if (!world_heightmap || world_heightmap->maze.empty())
         return;
+    if (world_db && world_db->is_open() && !world_db->synchronize())
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not synchronize voxel edits for physics");
+        return;
+    }
     // Physics lives in world space.
     m_physics_origin_x = m_physics_origin_z = 0.0f;
     m_physics_right_x = 1.0f;
@@ -688,7 +731,26 @@ void editor_world::reset_physics() noexcept
 
     auto world_def = b3DefaultWorldDef();
     world_def.gravity = {0.0f, -9.8f, 0.0f};
+    world_def.hitEventThreshold = 0.25f;
     m_physics_world = b3CreateWorld(&world_def);
+
+    auto perimeter_def = b3DefaultBodyDef();
+    const auto perimeter = b3CreateBody(m_physics_world, &perimeter_def);
+    auto boundary_shape = b3DefaultShapeDef();
+    const float side = static_cast<float>(world_heightmap->side);
+    const float boundary_height = static_cast<float>(world_heightmap->max_height) + 32.0f;
+    for (const float x : {-1.0f, side})
+    {
+        const auto wall = b3MakeOffsetBoxHull(0.5f, boundary_height * 0.5f, side * 0.5f + 1.0f,
+                                               {x, boundary_height * 0.5f - 0.5f, (side - 1.0f) * 0.5f});
+        b3CreateHullShape(perimeter, &boundary_shape, &wall.base);
+    }
+    for (const float z : {-1.0f, side})
+    {
+        const auto wall = b3MakeOffsetBoxHull(side * 0.5f + 1.0f, boundary_height * 0.5f, 0.5f,
+                                               {(side - 1.0f) * 0.5f, boundary_height * 0.5f - 0.5f, z});
+        b3CreateHullShape(perimeter, &boundary_shape, &wall.base);
+    }
 
     auto player_body_def = b3DefaultBodyDef();
     player_body_def.type = b3_kinematicBody;
@@ -704,47 +766,25 @@ void editor_world::reset_physics() noexcept
     const b3Capsule player_capsule{{0.0f, -PLAYER_FEET_OFFSET + PLAYER_RADIUS, 0.0f}, {0.0f, 0.2f, 0.0f}, PLAYER_RADIUS};
     b3CreateCapsuleShape(m_physics_player, &player_shape_def, &player_capsule);
 
-    auto terrain_shape_def = b3DefaultShapeDef();
-    terrain_shape_def.baseMaterial.friction = 0.85f;
-    auto terrain_body_def = b3DefaultBodyDef();
-    const auto terrain_body = b3CreateBody(m_physics_world, &terrain_body_def);
-    m_physics_static = terrain_body;
     m_physics_objects.reserve(MAX_PHYSICS_OBJECTS);
 
-    // One box per run of equally tall maze cells; heights come from the generated voxel columns.
     const auto &map = *world_heightmap;
-    const auto &maze = map.maze;
-    for (int cy = 0; cy < maze.height; ++cy)
+    const int chunk_count = (map.side + BUILD_CHUNK_SIZE - 1) / BUILD_CHUNK_SIZE;
+    for (int q = 0; q < chunk_count; ++q)
     {
-        const int z0 = (cy * map.side + maze.height - 1) / maze.height;
-        const int z1 = ((cy + 1) * map.side + maze.height - 1) / maze.height;
-        if (z1 <= z0)
-            continue;
-        const int cz = (z0 + z1 - 1) / 2;
-        for (int cx = 0; cx < maze.width;)
+        for (int p = 0; p < chunk_count; ++p)
         {
-            const auto height_of = [&](const int column)
-            {
-                const int x0 = (column * map.side + maze.width - 1) / maze.width;
-                const int x1 = ((column + 1) * map.side + maze.width - 1) / maze.width;
-                return x1 > x0 ? map.column_height((x0 + x1 - 1) / 2, cz) : 0;
-            };
-            const int height = height_of(cx);
-            int end = cx + 1;
-            while (end < maze.width && height_of(end) == height)
-                ++end;
-            const int x0 = (cx * map.side + maze.width - 1) / maze.width;
-            const int x1 = (end * map.side + maze.width - 1) / maze.width;
-            if (height > 0 && x1 > x0)
-            {
-                const auto box = b3MakeOffsetBoxHull(static_cast<float>(x1 - x0) * 0.5f, static_cast<float>(height) * 0.5f,
-                                                     static_cast<float>(z1 - z0) * 0.5f,
-                                                     {static_cast<float>(x0 + x1 - 1) * 0.5f,
-                                                      static_cast<float>(height) * 0.5f - 0.5f,
-                                                      static_cast<float>(z0 + z1 - 1) * 0.5f});
-                b3CreateHullShape(terrain_body, &terrain_shape_def, &box.base);
-            }
-            cx = end;
+            auto &region = m_physics_terrain[chunk_key(p, q)];
+            region.p = p;
+            region.q = q;
+            region.blocks.init(p * BUILD_CHUNK_SIZE - 1, 0, q * BUILD_CHUNK_SIZE - 1, 0x7fff);
+            geometries::create_voxel_world(
+                [](craft_map *blocks, const int x, const int y, const int z, const int w)
+                { blocks->set(x, y, z, w); },
+                &region.blocks, p, q, BUILD_CHUNK_SIZE, 0.0f, 0.0f, 0.0f, &map, world_include_decorations, false);
+            if (world_db && world_load_persisted_blocks)
+                world_db->load_blocks(&region.blocks, p, q);
+            rebuild_physics_terrain(p, q);
         }
     }
 
@@ -760,7 +800,8 @@ void editor_world::destroy_physics() noexcept
         b3DestroyWorld(m_physics_world);
     m_physics_world = b3_nullWorldId;
     m_physics_player = b3_nullBodyId;
-    m_physics_static = b3_nullBodyId;
+    m_physics_terrain.clear();
+    m_dirty_physics_terrain.clear();
     m_physics_objects.clear();
     m_physics_pending_impact.reset();
     m_physics_paused = false;
@@ -768,17 +809,76 @@ void editor_world::destroy_physics() noexcept
         m_physics_jolt_requested = false;
 }
 
+void editor_world::on_block_changed(const int x, const int y, const int z, const int w) const noexcept
+{
+    if (!world_heightmap || !world_heightmap->contains(x, z))
+        return;
+    const auto key = chunk_key(chunked(static_cast<float>(x)), chunked(static_cast<float>(z)));
+    if (const auto found = m_physics_terrain.find(key); found != m_physics_terrain.end() &&
+        found->second.blocks.set(x, y, z, w))
+        m_dirty_physics_terrain.insert(key);
+}
+
+void editor_world::rebuild_physics_terrain(const int p, const int q) noexcept
+{
+    auto &region = m_physics_terrain.at(chunk_key(p, q));
+    if (B3_IS_NON_NULL(region.body))
+        b3DestroyBody(region.body);
+    auto body_def = b3DefaultBodyDef();
+    region.body = b3CreateBody(m_physics_world, &body_def);
+    auto shape_def = b3DefaultShapeDef();
+    shape_def.baseMaterial.friction = 0.85f;
+    const int min_x = p * BUILD_CHUNK_SIZE, min_z = q * BUILD_CHUNK_SIZE;
+    const int width = std::min(BUILD_CHUNK_SIZE, world_heightmap->side - min_x);
+    const int depth = std::min(BUILD_CHUNK_SIZE, world_heightmap->side - min_z);
+    for (const auto &box : make_voxel_collision_boxes(region.blocks, min_x, min_z, width, depth))
+    {
+        const auto hull = b3MakeOffsetBoxHull(static_cast<float>(box.x1 - box.x0) * 0.5f,
+                                               static_cast<float>(box.y1 - box.y0) * 0.5f,
+                                               static_cast<float>(box.z1 - box.z0) * 0.5f,
+                                               {static_cast<float>(box.x0 + box.x1 - 1) * 0.5f,
+                                                static_cast<float>(box.y0 + box.y1 - 1) * 0.5f,
+                                                static_cast<float>(box.z0 + box.z1 - 1) * 0.5f});
+        b3CreateHullShape(region.body, &shape_def, &hull.base);
+    }
+}
+
 std::array<float, 3> editor_world::distance_spawn(const std::size_t n) const noexcept
 {
     const auto &map = *world_heightmap;
-    // Golden-ratio sequence spreads target distances evenly over [0, max_distance] for any body count.
-    const float golden = 0.6180339887f;
-    const float t = std::fmod(0.5f + static_cast<float>(n) * golden, 1.0f);
-    const auto raster = map.maze.path_position(t * static_cast<float>(map.maze.max_distance));
+    const float distance = initial_maze_distance(n, map.maze.max_distance);
+    const float t = map.maze.max_distance > 0 ? distance / static_cast<float>(map.maze.max_distance) : 0.0f;
+    const auto raster = map.maze.path_position(distance);
     const auto column = map.maze_to_columns(raster[0], raster[1]);
-    const int h = map.column_height(static_cast<int>(std::lround(column[0])), static_cast<int>(std::lround(column[1])));
+    const int x = static_cast<int>(std::lround(column[0])), z = static_cast<int>(std::lround(column[1]));
+    int h = map.column_height(x, z);
+    if (const auto found = m_physics_terrain.find(chunk_key(chunked(static_cast<float>(x)), chunked(static_cast<float>(z))));
+        found != m_physics_terrain.end())
+    {
+        h = 0;
+        for (int y = 255; y >= 0; --y)
+            if (item::is_obstacle(found->second.blocks.get(x, y, z)))
+            {
+                h = y + 1;
+                break;
+            }
+    }
     // Bodies start low near the entrance and higher toward the far end, so they reach the floor staggered in time.
     return {column[0], static_cast<float>(h) + std::lerp(2.0f, 8.0f, t), column[1]};
+}
+
+void editor_world::steer_physics_objects(const float step) noexcept
+{
+    for (auto &object : m_physics_objects)
+    {
+        const auto position = b3Body_GetPosition(object.body);
+        const auto velocity = b3Body_GetLinearVelocity(object.body);
+        const auto acceleration = maze_steering_acceleration(
+            *world_heightmap, object.motion, static_cast<float>(position.x), static_cast<float>(position.z),
+            static_cast<float>(velocity.x), static_cast<float>(velocity.z), step);
+        const float mass = b3Body_GetMass(object.body);
+        b3Body_ApplyForceToCenter(object.body, {mass * acceleration[0], 0.0f, mass * acceleration[1]}, true);
+    }
 }
 
 std::pair<float, float> editor_world::physics_plane_coords(const float x, const float z) const noexcept
@@ -886,6 +986,7 @@ void editor_world::add_physics_object(const bool sphere) noexcept
         b3CreateHullShape(body, &shape_def, &box.base);
     }
     constexpr std::array<std::array<float, 3>, 3> colors{{{0.95f, 0.37f, 0.16f}, {0.2f, 0.65f, 0.95f}, {0.88f, 0.72f, 0.2f}}};
-    m_physics_objects.push_back({body, sphere, static_cast<int>(index % 6), colors[index % colors.size()]});
+    m_physics_objects.push_back({body, sphere, static_cast<int>(index % 6), colors[index % colors.size()],
+                                 {initial_maze_distance(index, world_heightmap->maze.max_distance), 1}});
 }
 

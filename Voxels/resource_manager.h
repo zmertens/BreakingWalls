@@ -186,7 +186,7 @@ template <typename Resource, typename Identifier>
 void resource_manager<Resource, Identifier>::insert_resource(Identifier id, std::shared_ptr<Resource> resource)
 {
     // Insert and check success
-    auto inserted = m_resources_map.insert(std::make_pair(id, std::move(resource)));
+    [[maybe_unused]] const auto inserted = m_resources_map.insert(std::make_pair(id, std::move(resource)));
     assert(inserted.second);
 }
 

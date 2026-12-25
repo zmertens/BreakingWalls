@@ -11,6 +11,7 @@
 #include <deque>
 #include <future>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -31,6 +32,9 @@ namespace
         "    max_height int not null,"
         "    data blob not null"
         ");"
+        "create table if not exists heightmap_maze ("
+        "    heightmap_id integer primary key, width integer not null, height integer not null, walls blob not null"
+        ");"
         "create table if not exists preview_blocks ("
         "    preview_id int not null, p int not null, q int not null,"
         "    x int not null, y int not null, z int not null, w int not null,"
@@ -44,21 +48,18 @@ namespace
         "    p int not null, q int not null, x int not null, y int not null, z int not null,"
         "    face int not null, text text not null"
         ");"
-        "create unique index if not exists block_pqxyz_idx on block (p, q, x, y, z);"
         "create index if not exists block_pqw_idx on block (p, q, w);"
         "create index if not exists preview_blocks_id_idx on preview_blocks (preview_id);"
         "create index if not exists preview_blocks_pqxyz_idx on preview_blocks (p, q, x, y, z);"
-        "create unique index if not exists light_pqxyz_idx on light (p, q, x, y, z);"
-        "create unique index if not exists key_pq_idx on key (p, q);"
-        "create unique index if not exists sign_xyzface_idx on sign (x, y, z, face);"
         "create index if not exists sign_pq_idx on sign (p, q);";
 
     constexpr auto FLUSH_SQL =
-        "delete from state;"
-        "delete from block;"
-        "delete from light;"
-        "delete from key;"
-        "delete from sign;";
+        "delete from state where world_id = (select world_id from world_context where id = 1);"
+        "delete from block where world_id = (select world_id from world_context where id = 1);"
+        "delete from light where world_id = (select world_id from world_context where id = 1);"
+        "delete from key where world_id = (select world_id from world_context where id = 1);"
+        "delete from sign where world_id = (select world_id from world_context where id = 1);"
+        "delete from preview_blocks where world_id = (select world_id from world_context where id = 1);";
 
     // Prepared statement that finalizes itself.
     class statement
@@ -121,7 +122,10 @@ namespace
             LIGHT,
             KEY,
             COMMIT,
+            BARRIER,
             FLUSH,
+            SELECT_WORLD,
+            DELETE_WORLD,
             EXIT
         };
 
@@ -135,16 +139,92 @@ namespace
         int p, q, x, y, z, w, key;
         std::vector<db_manager::block_record> blocks;
         std::shared_ptr<std::promise<void>> done;
+        std::shared_ptr<std::promise<bool>> result;
     };
 
-    void exec(sqlite3 *conn, const char *sql)
+    bool exec(sqlite3 *conn, const char *sql)
     {
         char *error = nullptr;
-        if (sqlite3_exec(conn, sql, nullptr, nullptr, &error) != SQLITE_OK)
+        const bool ok = sqlite3_exec(conn, sql, nullptr, nullptr, &error) == SQLITE_OK;
+        if (!ok)
         {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SQLite exec failed: %s\n", error ? error : "unknown");
         }
         sqlite3_free(error);
+        return ok;
+    }
+
+    bool has_world_id(sqlite3 *conn, const char *table)
+    {
+        statement stmt;
+        const std::string sql = std::string{"pragma table_info("} + table + ");";
+        if (!stmt.prepare(conn, sql.c_str()))
+            return false;
+        while (sqlite3_step(stmt.get()) == SQLITE_ROW)
+        {
+            const auto *name = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 1));
+            if (name && std::string_view{name} == "world_id")
+                return true;
+        }
+        return false;
+    }
+
+    bool migrate_worlds(sqlite3 *conn)
+    {
+        if (!exec(conn, "begin;"))
+            return false;
+        bool ok = exec(conn,
+            "create table if not exists world_context (id integer primary key check (id = 1), world_id integer not null);"
+            "insert or ignore into world_context (id, world_id) "
+            "values (1, coalesce((select max(id) from heightmap), 0));");
+        bool migrated = false;
+        for (const char *table : {"state", "block", "light", "key", "sign", "preview_blocks"})
+        {
+            if (!ok)
+                break;
+            if (!has_world_id(conn, table))
+            {
+                migrated = true;
+                const std::string alter = std::string{"alter table "} + table +
+                                          " add column world_id integer not null default 0;";
+                const std::string migrate = std::string{"update "} + table +
+                    " set world_id = (select world_id from world_context where id = 1);";
+                ok = exec(conn, alter.c_str()) && exec(conn, migrate.c_str());
+            }
+        }
+        if (ok)
+        {
+            if (migrated)
+                ok = exec(conn,
+                    "drop index if exists block_pqxyz_idx;"
+                    "drop index if exists light_pqxyz_idx;"
+                    "drop index if exists key_pq_idx;"
+                    "drop index if exists sign_xyzface_idx;");
+            if (ok)
+                ok = exec(conn,
+                    "create unique index if not exists block_pqxyz_idx on block (world_id, p, q, x, y, z);"
+                    "create unique index if not exists light_pqxyz_idx on light (world_id, p, q, x, y, z);"
+                    "create unique index if not exists key_pq_idx on key (world_id, p, q);"
+                    "create unique index if not exists sign_xyzface_idx on sign (world_id, x, y, z, face);");
+        }
+        if (ok && exec(conn, "commit;"))
+            return true;
+        exec(conn, "rollback;");
+        return false;
+    }
+
+    bool run_for_world(sqlite3 *conn, const char *sql, const int id)
+    {
+        statement stmt;
+        if (!stmt.prepare(conn, sql))
+            return false;
+        stmt.bind(id);
+        if (sqlite3_step(stmt.get()) != SQLITE_DONE)
+        {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SQLite world update failed: %s\n", sqlite3_errmsg(conn));
+            return false;
+        }
+        return true;
     }
 } // namespace
 
@@ -171,23 +251,23 @@ struct db_manager::impl
 
     bool prepare_all()
     {
-        return insert_block.prepare(conn, "insert or replace into block (p, q, x, y, z, w) values (?, ?, ?, ?, ?, ?);") &&
-               insert_light.prepare(conn, "insert or replace into light (p, q, x, y, z, w) values (?, ?, ?, ?, ?, ?);") &&
-               insert_sign.prepare(conn, "insert or replace into sign (p, q, x, y, z, face, text) values (?, ?, ?, ?, ?, ?, ?);") &&
-               delete_sign.prepare(conn, "delete from sign where x = ? and y = ? and z = ? and face = ?;") &&
-               delete_signs.prepare(conn, "delete from sign where x = ? and y = ? and z = ?;") &&
-               load_blocks.prepare(conn, "select x, y, z, w from block where p = ? and q = ?;") &&
-               load_lights.prepare(conn, "select x, y, z, w from light where p = ? and q = ?;") &&
-               load_signs.prepare(conn, "select x, y, z, face, text from sign where p = ? and q = ?;") &&
-               get_key.prepare(conn, "select key from key where p = ? and q = ?;") &&
-               set_key.prepare(conn, "insert or replace into key (p, q, key) values (?, ?, ?);") &&
-               query_near.prepare(conn, "select x, y, z, w from block where p >= ? and p <= ? and q >= ? and q <= ? and w > 0;") &&
-               insert_preview.prepare(conn, "insert into preview_blocks (preview_id, p, q, x, y, z, w) values (?, ?, ?, ?, ?, ?, ?);") &&
-               load_preview.prepare(conn, "select x, y, z, w from preview_blocks where p = ? and q = ? and preview_id = ?;") &&
-               delete_previews.prepare(conn, "delete from preview_blocks;") &&
-               latest_preview.prepare(conn, "select max(preview_id) from preview_blocks;") &&
-               move_preview.prepare(conn, "insert or replace into block (p, q, x, y, z, w) "
-                                          "select p, q, x, y, z, w from preview_blocks where preview_id = ?;");
+        return insert_block.prepare(conn, "insert or replace into block (p, q, x, y, z, w, world_id) values (?, ?, ?, ?, ?, ?, (select world_id from world_context where id = 1));") &&
+               insert_light.prepare(conn, "insert or replace into light (p, q, x, y, z, w, world_id) values (?, ?, ?, ?, ?, ?, (select world_id from world_context where id = 1));") &&
+               insert_sign.prepare(conn, "insert or replace into sign (p, q, x, y, z, face, text, world_id) values (?, ?, ?, ?, ?, ?, ?, (select world_id from world_context where id = 1));") &&
+               delete_sign.prepare(conn, "delete from sign where x = ? and y = ? and z = ? and face = ? and world_id = (select world_id from world_context where id = 1);") &&
+               delete_signs.prepare(conn, "delete from sign where x = ? and y = ? and z = ? and world_id = (select world_id from world_context where id = 1);") &&
+               load_blocks.prepare(conn, "select x, y, z, w from block where p = ? and q = ? and world_id = (select world_id from world_context where id = 1);") &&
+               load_lights.prepare(conn, "select x, y, z, w from light where p = ? and q = ? and world_id = (select world_id from world_context where id = 1);") &&
+               load_signs.prepare(conn, "select x, y, z, face, text from sign where p = ? and q = ? and world_id = (select world_id from world_context where id = 1);") &&
+               get_key.prepare(conn, "select key from key where p = ? and q = ? and world_id = (select world_id from world_context where id = 1);") &&
+               set_key.prepare(conn, "insert or replace into key (p, q, key, world_id) values (?, ?, ?, (select world_id from world_context where id = 1));") &&
+               query_near.prepare(conn, "select x, y, z, w from block where p >= ? and p <= ? and q >= ? and q <= ? and w > 0 and world_id = (select world_id from world_context where id = 1);") &&
+               insert_preview.prepare(conn, "insert into preview_blocks (preview_id, p, q, x, y, z, w, world_id) values (?, ?, ?, ?, ?, ?, ?, (select world_id from world_context where id = 1));") &&
+               load_preview.prepare(conn, "select x, y, z, w from preview_blocks where p = ? and q = ? and preview_id = ? and world_id = (select world_id from world_context where id = 1);") &&
+               delete_previews.prepare(conn, "delete from preview_blocks where world_id = (select world_id from world_context where id = 1);") &&
+               latest_preview.prepare(conn, "select max(preview_id) from preview_blocks where world_id = (select world_id from world_context where id = 1);") &&
+               move_preview.prepare(conn, "insert or replace into block (p, q, x, y, z, w, world_id) "
+                                          "select p, q, x, y, z, w, world_id from preview_blocks where preview_id = ? and world_id = (select world_id from world_context where id = 1);");
     }
 
     bool enqueue(job j)
@@ -204,7 +284,69 @@ struct db_manager::impl
         return true;
     }
 
-    void apply(const job &j)
+    bool change_world(const int id, const bool remove)
+    {
+        statement exists;
+        if (id <= 0 || !exists.prepare(conn, "select 1 from heightmap where id = ?;"))
+            return false;
+        exists.bind(id);
+        if (sqlite3_step(exists.get()) != SQLITE_ROW)
+        {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot change to or delete missing world %d", id);
+            return false;
+        }
+        sqlite3_reset(exists.get());
+        bool transfer_unassigned = false;
+        if (!remove)
+        {
+            statement active;
+            if (!active.prepare(conn, "select world_id from world_context where id = 1;") ||
+                sqlite3_step(active.get()) != SQLITE_ROW)
+            {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot read active world: %s", sqlite3_errmsg(conn));
+                return false;
+            }
+            const int active_id = sqlite3_column_int(active.get(), 0);
+            if (active_id == id)
+                return true;
+            transfer_unassigned = active_id == 0;
+        }
+        if (!exec(conn, "savepoint change_world;"))
+            return false;
+
+        bool ok = true;
+        if (remove || transfer_unassigned)
+        {
+            for (const char *table : {"state", "block", "light", "key", "sign", "preview_blocks"})
+            {
+                const std::string sql = remove
+                    ? std::string{"delete from "} + table + " where world_id = ?;"
+                    : std::string{"update "} + table + " set world_id = ? where world_id = 0;";
+                if (!run_for_world(conn, sql.c_str(), id))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (ok)
+        {
+            if (remove)
+                ok = run_for_world(conn, "delete from heightmap_maze where heightmap_id = ?;", id);
+        }
+        if (ok)
+        {
+            ok = run_for_world(conn, remove
+                ? "delete from heightmap where id = ?;"
+                : "update world_context set world_id = ? where id = 1;", id);
+        }
+        if (ok && exec(conn, "release change_world;"))
+            return true;
+        exec(conn, "rollback to change_world; release change_world;");
+        return false;
+    }
+
+    bool apply(const job &j)
     {
         switch (j.type)
         {
@@ -230,13 +372,20 @@ struct db_manager::impl
         case job::kind::COMMIT:
             exec(conn, "commit; begin;");
             break;
+        case job::kind::BARRIER:
+            break;
         case job::kind::FLUSH:
             exec(conn, FLUSH_SQL);
             exec(conn, "commit; begin;");
             break;
+        case job::kind::SELECT_WORLD:
+            return change_world(j.key, false);
+        case job::kind::DELETE_WORLD:
+            return change_world(j.key, true);
         case job::kind::EXIT:
             break;
         }
+        return true;
     }
 
     void run_worker()
@@ -255,10 +404,13 @@ struct db_manager::impl
             {
                 return;
             }
+            bool result;
             {
                 std::lock_guard lock(db_mtx);
-                apply(j);
+                result = apply(j);
             }
+            if (j.result)
+                j.result->set_value(result);
             if (j.done)
             {
                 j.done->set_value();
@@ -297,7 +449,7 @@ struct db_manager::impl
             {
                 std::lock_guard lock(queue_mtx);
                 accepting = false;
-                queue.push_back(job{job::kind::EXIT});
+                queue.emplace_back(job::kind::EXIT);
             }
             queue_cv.notify_one();
             worker.join();
@@ -320,7 +472,7 @@ db_manager::db_manager() : m_impl{std::make_unique<impl>()} {}
 
 db_manager::~db_manager() { close(); }
 
-bool db_manager::open(const char *path)
+bool db_manager::open(const char *path) const
 {
     auto &d = *m_impl;
     if (d.opened)
@@ -337,17 +489,18 @@ bool db_manager::open(const char *path)
         return false;
     }
 
-    char *error = nullptr;
-    if (sqlite3_exec(d.conn, SCHEMA, nullptr, nullptr, &error) != SQLITE_OK || !d.prepare_all())
+    if (!exec(d.conn, SCHEMA) || !migrate_worlds(d.conn) || !d.prepare_all())
     {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to initialize database: %s\n",
-                     error ? error : sqlite3_errmsg(d.conn));
-        sqlite3_free(error);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to initialize database");
         close();
         return false;
     }
 
-    exec(d.conn, "begin;");
+    if (!exec(d.conn, "begin;"))
+    {
+        close();
+        return false;
+    }
     d.queue.clear();
     d.accepting = true;
     d.opened = true;
@@ -356,28 +509,54 @@ bool db_manager::open(const char *path)
     return true;
 }
 
-void db_manager::close() { m_impl->teardown(); }
+void db_manager::close() const { m_impl->teardown(); }
 
 bool db_manager::is_open() const noexcept { return m_impl->opened; }
 
-void db_manager::commit()
+void db_manager::commit() const
 {
     m_impl->enqueue(job{job::kind::COMMIT});
 }
 
-void db_manager::flush()
+bool db_manager::synchronize() const
+{
+    job barrier{job::kind::BARRIER};
+    barrier.result = std::make_shared<std::promise<bool>>();
+    auto finished = barrier.result->get_future();
+    return m_impl->enqueue(std::move(barrier)) && finished.get();
+}
+
+void db_manager::flush() const
 {
     job flush_job{job::kind::FLUSH};
     flush_job.done = std::make_shared<std::promise<void>>();
     auto finished = flush_job.done->get_future();
     if (m_impl->enqueue(std::move(flush_job)))
     {
-        // A fresh world must never load stale chunks, so wait for the worker.
         finished.wait();
     }
 }
 
-std::size_t db_manager::save_settings(const settings_map &settings)
+bool db_manager::select_world(const int id) const
+{
+    job switch_job{job::kind::SELECT_WORLD, 0, 0, 0, 0, 0, 0, id};
+    switch_job.result = std::make_shared<std::promise<bool>>();
+    auto finished = switch_job.result->get_future();
+    return m_impl->enqueue(std::move(switch_job)) && finished.get();
+}
+
+int db_manager::active_world() const
+{
+    if (!is_open())
+        return 0;
+    std::lock_guard lock(m_impl->db_mtx);
+    statement stmt;
+    if (!stmt.prepare(m_impl->conn, "select world_id from world_context where id = 1;"))
+        return 0;
+    return sqlite3_step(stmt.get()) == SQLITE_ROW ? sqlite3_column_int(stmt.get(), 0) : 0;
+}
+
+std::size_t db_manager::save_settings(const settings_map &settings) const
 {
     if (!is_open())
     {
@@ -407,7 +586,7 @@ std::size_t db_manager::save_settings(const settings_map &settings)
     return written;
 }
 
-db_manager::settings_map db_manager::load_settings()
+db_manager::settings_map db_manager::load_settings() const
 {
     settings_map result;
     if (!is_open())
@@ -421,8 +600,7 @@ db_manager::settings_map db_manager::load_settings()
         while (sqlite3_step(stmt.get()) == SQLITE_ROW)
         {
             const auto *key = sqlite3_column_text(stmt.get(), 0);
-            const auto *value = sqlite3_column_text(stmt.get(), 1);
-            if (key && value)
+            if (const auto *value = sqlite3_column_text(stmt.get(), 1); key && value)
             {
                 result.emplace(reinterpret_cast<const char *>(key), reinterpret_cast<const char *>(value));
             }
@@ -432,12 +610,12 @@ db_manager::settings_map db_manager::load_settings()
     return result;
 }
 
-void db_manager::insert_block(const int p, const int q, const int x, const int y, const int z, const int w)
+void db_manager::insert_block(const int p, const int q, const int x, const int y, const int z, const int w) const
 {
     m_impl->enqueue(job{job::kind::BLOCK, p, q, x, y, z, w});
 }
 
-void db_manager::insert_blocks(const std::vector<block_record> &blocks)
+void db_manager::insert_blocks(const std::vector<block_record> &blocks) const
 {
     if (!blocks.empty())
     {
@@ -447,17 +625,17 @@ void db_manager::insert_blocks(const std::vector<block_record> &blocks)
     }
 }
 
-void db_manager::insert_light(const int p, const int q, const int x, const int y, const int z, const int w)
+void db_manager::insert_light(const int p, const int q, const int x, const int y, const int z, const int w) const
 {
     m_impl->enqueue(job{job::kind::LIGHT, p, q, x, y, z, w});
 }
 
-void db_manager::set_key(const int p, const int q, const int key)
+void db_manager::set_key(const int p, const int q, const int key) const
 {
     m_impl->enqueue(job{job::kind::KEY, p, q, 0, 0, 0, 0, key});
 }
 
-int db_manager::get_key(const int p, const int q)
+int db_manager::get_key(const int p, const int q) const
 {
     if (!is_open())
     {
@@ -471,7 +649,7 @@ int db_manager::get_key(const int p, const int q)
     return key;
 }
 
-void db_manager::insert_sign(const int p, const int q, const int x, const int y, const int z, const int face, const char *text)
+void db_manager::insert_sign(const int p, const int q, const int x, const int y, const int z, const int face, const char *text) const
 {
     if (!is_open())
     {
@@ -483,7 +661,7 @@ void db_manager::insert_sign(const int p, const int q, const int x, const int y,
     d.insert_sign.run();
 }
 
-void db_manager::delete_sign(const int x, const int y, const int z, const int face)
+void db_manager::delete_sign(const int x, const int y, const int z, const int face) const
 {
     if (!is_open())
     {
@@ -495,7 +673,7 @@ void db_manager::delete_sign(const int x, const int y, const int z, const int fa
     d.delete_sign.run();
 }
 
-void db_manager::delete_signs(const int x, const int y, const int z)
+void db_manager::delete_signs(const int x, const int y, const int z) const
 {
     if (!is_open())
     {
@@ -507,17 +685,17 @@ void db_manager::delete_signs(const int x, const int y, const int z)
     d.delete_signs.run();
 }
 
-void db_manager::delete_all_signs()
+void db_manager::delete_all_signs() const
 {
     if (!is_open())
     {
         return;
     }
     std::lock_guard lock(m_impl->db_mtx);
-    exec(m_impl->conn, "delete from sign;");
+    exec(m_impl->conn, "delete from sign where world_id = (select world_id from world_context where id = 1);");
 }
 
-void db_manager::load_blocks(craft_map *map, const int p, const int q)
+void db_manager::load_blocks(craft_map *map, const int p, const int q) const
 {
     if (!is_open())
     {
@@ -527,7 +705,7 @@ void db_manager::load_blocks(craft_map *map, const int p, const int q)
     impl::load_into(m_impl->load_blocks, map, p, q);
 }
 
-void db_manager::load_lights(craft_map *map, const int p, const int q)
+void db_manager::load_lights(craft_map *map, const int p, const int q) const
 {
     if (!is_open())
     {
@@ -537,7 +715,7 @@ void db_manager::load_lights(craft_map *map, const int p, const int q)
     impl::load_into(m_impl->load_lights, map, p, q);
 }
 
-void db_manager::load_signs(std::vector<sign_data::sign> &list, const int p, const int q)
+void db_manager::load_signs(std::vector<sign_data::sign> &list, const int p, const int q) const
 {
     if (!is_open())
     {
@@ -556,7 +734,7 @@ void db_manager::load_signs(std::vector<sign_data::sign> &list, const int p, con
     sqlite3_reset(stmt);
 }
 
-std::vector<std::tuple<int, int, int, int>> db_manager::query_blocks_near_chunks(const int center_p, const int center_q, const int radius)
+std::vector<std::tuple<int, int, int, int>> db_manager::query_blocks_near_chunks(const int center_p, const int center_q, const int radius) const
 {
     std::vector<std::tuple<int, int, int, int>> blocks;
     if (!is_open())
@@ -577,7 +755,7 @@ std::vector<std::tuple<int, int, int, int>> db_manager::query_blocks_near_chunks
     return blocks;
 }
 
-void db_manager::insert_preview_blocks(const int preview_id, const std::vector<block_record> &blocks)
+void db_manager::insert_preview_blocks(const int preview_id, const std::vector<block_record> &blocks) const
 {
     if (!is_open() || blocks.empty())
     {
@@ -593,7 +771,7 @@ void db_manager::insert_preview_blocks(const int preview_id, const std::vector<b
     }
 }
 
-void db_manager::load_preview_blocks(craft_map *map, const int p, const int q, const int preview_id)
+void db_manager::load_preview_blocks(craft_map *map, const int p, const int q, const int preview_id) const
 {
     if (!is_open())
     {
@@ -611,7 +789,7 @@ void db_manager::load_preview_blocks(craft_map *map, const int p, const int q, c
     sqlite3_reset(stmt);
 }
 
-int db_manager::get_latest_preview_id()
+int db_manager::get_latest_preview_id() const
 {
     if (!is_open())
     {
@@ -621,7 +799,7 @@ int db_manager::get_latest_preview_id()
     return m_impl->latest_preview_id_locked();
 }
 
-void db_manager::commit_latest_preview_to_main()
+void db_manager::commit_latest_preview_to_main() const
 {
     if (!is_open())
     {
@@ -641,7 +819,7 @@ void db_manager::commit_latest_preview_to_main()
     d.delete_previews.run();
 }
 
-void db_manager::flush_all_preview_blocks()
+void db_manager::flush_all_preview_blocks() const
 {
     if (!is_open())
     {
@@ -656,7 +834,7 @@ void db_manager::flush_all_preview_blocks()
     SDL_Log("Flushed all preview blocks\n");
 }
 
-std::vector<db_manager::block_record> db_manager::get_all_preview_blocks(const int preview_id)
+std::vector<db_manager::block_record> db_manager::get_all_preview_blocks(const int preview_id) const
 {
     std::vector<block_record> blocks;
     if (!is_open())
@@ -665,7 +843,7 @@ std::vector<db_manager::block_record> db_manager::get_all_preview_blocks(const i
     }
     std::lock_guard lock(m_impl->db_mtx);
     statement stmt;
-    if (!stmt.prepare(m_impl->conn, "select p, q, x, y, z, w from preview_blocks where preview_id = ?;"))
+    if (!stmt.prepare(m_impl->conn, "select p, q, x, y, z, w from preview_blocks where preview_id = ? and world_id = (select world_id from world_context where id = 1);"))
     {
         return blocks;
     }
@@ -680,7 +858,7 @@ std::vector<db_manager::block_record> db_manager::get_all_preview_blocks(const i
 }
 
 int db_manager::save_heightmap(const std::string &name, const int side, const int max_height,
-                               const std::vector<std::uint8_t> &data)
+                               const std::vector<std::uint8_t> &data, const std::optional<maze_record> &maze)
 {
     if (!is_open())
     {
@@ -689,6 +867,9 @@ int db_manager::save_heightmap(const std::string &name, const int side, const in
     int id = 0;
     {
         std::lock_guard lock(m_impl->db_mtx);
+        if (!exec(m_impl->conn, "savepoint save_heightmap;"))
+            return 0;
+        bool ok = false;
         statement stmt;
         if (stmt.prepare(m_impl->conn, "insert into heightmap (name, side, max_height, data) values (?, ?, ?, ?);"))
         {
@@ -699,14 +880,36 @@ int db_manager::save_heightmap(const std::string &name, const int side, const in
             if (sqlite3_step(stmt.get()) == SQLITE_DONE)
             {
                 id = static_cast<int>(sqlite3_last_insert_rowid(m_impl->conn));
+                ok = true;
             }
+            else
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not save heightmap: %s", sqlite3_errmsg(m_impl->conn));
+        }
+        if (ok && maze)
+        {
+            statement maze_stmt;
+            ok = maze_stmt.prepare(m_impl->conn,
+                "insert into heightmap_maze (heightmap_id, width, height, walls) values (?, ?, ?, ?);");
+            if (ok)
+            {
+                maze_stmt.bind(id, maze->width, maze->height);
+                sqlite3_bind_blob(maze_stmt.get(), 4, maze->walls.data(), static_cast<int>(maze->walls.size()), SQLITE_TRANSIENT);
+                ok = sqlite3_step(maze_stmt.get()) == SQLITE_DONE;
+                if (!ok)
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not save maze: %s", sqlite3_errmsg(m_impl->conn));
+            }
+        }
+        if (!ok || !exec(m_impl->conn, "release save_heightmap;"))
+        {
+            exec(m_impl->conn, "rollback to save_heightmap; release save_heightmap;");
+            return 0;
         }
     }
     commit();
     return id;
 }
 
-std::vector<db_manager::heightmap_record> db_manager::load_heightmaps()
+std::vector<db_manager::heightmap_record> db_manager::load_heightmaps() const
 {
     std::vector<heightmap_record> records;
     if (!is_open())
@@ -715,7 +918,9 @@ std::vector<db_manager::heightmap_record> db_manager::load_heightmaps()
     }
     std::lock_guard lock(m_impl->db_mtx);
     statement stmt;
-    if (!stmt.prepare(m_impl->conn, "select id, name, side, max_height, data from heightmap order by id;"))
+    if (!stmt.prepare(m_impl->conn,
+        "select h.id, h.name, h.side, h.max_height, h.data, m.width, m.height, m.walls "
+        "from heightmap h left join heightmap_maze m on m.heightmap_id = h.id order by h.id;"))
     {
         return records;
     }
@@ -733,26 +938,32 @@ std::vector<db_manager::heightmap_record> db_manager::load_heightmaps()
         if (bytes && record.side > 0 && size == static_cast<std::size_t>(record.side) * static_cast<std::size_t>(record.side))
         {
             record.data.assign(bytes, bytes + size);
+            if (sqlite3_column_type(s, 5) != SQLITE_NULL)
+            {
+                const int width = sqlite3_column_int(s, 5);
+                const int height = sqlite3_column_int(s, 6);
+                const auto *walls = static_cast<const std::uint8_t *>(sqlite3_column_blob(s, 7));
+                const auto wall_count = static_cast<std::size_t>(sqlite3_column_bytes(s, 7));
+                if (width >= 3 && height >= 3 && width <= 1025 && height <= 1025 && walls &&
+                    static_cast<std::size_t>(width) <= wall_count &&
+                    wall_count / static_cast<std::size_t>(width) == static_cast<std::size_t>(height) &&
+                    wall_count % static_cast<std::size_t>(width) == 0)
+                    record.maze = maze_record{width, height, {walls, walls + wall_count}};
+                else
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Invalid saved maze for heightmap %d", record.id);
+            }
             records.push_back(std::move(record));
         }
     }
     return records;
 }
 
-void db_manager::delete_heightmap(const int id)
+bool db_manager::delete_heightmap(const int id) const
 {
     if (!is_open() || id <= 0)
-    {
-        return;
-    }
-    {
-        std::lock_guard lock(m_impl->db_mtx);
-        statement stmt;
-        if (stmt.prepare(m_impl->conn, "delete from heightmap where id = ?;"))
-        {
-            sqlite3_bind_int(stmt.get(), 1, id);
-            stmt.run();
-        }
-    }
-    commit();
+        return false;
+    job delete_job{job::kind::DELETE_WORLD, 0, 0, 0, 0, 0, 0, id};
+    delete_job.result = std::make_shared<std::promise<bool>>();
+    auto finished = delete_job.result->get_future();
+    return m_impl->enqueue(std::move(delete_job)) && finished.get();
 }

@@ -124,7 +124,7 @@ protected:
     std::shared_ptr<const heightmap> world_heightmap;
     bool world_include_decorations{true};
     db_manager *world_db{nullptr};
-    // Status messages shown in the top-left ticker.
+    // Status messages shown in the editor ticker.
     mutable tickerbox ticker;
     bool world_load_persisted_blocks{true};
     void init_chunk(chunk *c, int p, int q) noexcept;
@@ -148,6 +148,7 @@ protected:
 
     void _set_block(int p, int q, int x, int y, int z, int w, int dirty) const noexcept;
     void set_block(int x, int y, int z, int w) const noexcept;
+    virtual void on_block_changed(int x, int y, int z, int w) const noexcept;
     [[nodiscard]] int get_block(int x, int y, int z) const noexcept;
 
     [[nodiscard]] std::size_t get_chunk_count() const noexcept;

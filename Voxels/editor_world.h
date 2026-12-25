@@ -3,6 +3,8 @@
 
 #include "game_environment.h"
 #include "world.h"
+#include "craft_map.h"
+#include "maze_motion.h"
 
 #include <box3d/box3d.h>
 
@@ -10,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <cstdint>
 #include <vector>
@@ -39,6 +42,7 @@ public:
         return std::exchange(m_physics_pending_impact, std::nullopt);
     }
     void draw_physics_controls() const noexcept;
+    void draw_ticker(float x, float y, float width) const noexcept;
     [[nodiscard]] bool physics_enabled() const noexcept { return B3_IS_NON_NULL(m_physics_world); }
     [[nodiscard]] int rendered_terrain_faces() const noexcept { return m_rendered_terrain_faces; }
 
@@ -52,10 +56,6 @@ private:
     void render_player(std::uint32_t texture) const noexcept;
     void render_held_stick(std::uint32_t texture) const noexcept;
     void render_physics() const noexcept;
-    void render_ticker(std::uint32_t font) const noexcept;
-    void render_text(std::uint32_t font, int justify,
-                     float x, float y, float n, std::string_view text) const noexcept;
-
     std::pair<int, int> begin_sky_pass(const sdl_gl_helper::attrib *a, float matrix[16]) const noexcept;
     std::pair<int, int> begin_item_pass(const sdl_gl_helper::attrib *a, float matrix[16]) const noexcept;
     std::pair<int, int> begin_2d_pass(const sdl_gl_helper::attrib *a, float matrix[16]) const noexcept;
@@ -90,6 +90,7 @@ private:
         bool sphere{false};
         int block_type{};
         std::array<float, 3> color{};
+        maze_motion motion{};
     };
 
     // Spring-damper "soft body" that trails the player so the third-person model wobbles, leans and squashes.
@@ -107,11 +108,18 @@ private:
 
     static constexpr std::size_t MAX_PHYSICS_OBJECTS = 4096;
     static constexpr std::size_t MAX_PHYSICS_SPHERES = 64;
-    static constexpr float PHYSICS_STEP = 1.0f / 60.0f;
+    static constexpr float PHYSICS_STEP = MAZE_PHYSICS_STEP;
     b3WorldId m_physics_world{b3_nullWorldId};
     // Kinematic capsule that mirrors the player while they are inside the physics slice.
     b3BodyId m_physics_player{b3_nullBodyId};
-    b3BodyId m_physics_static{b3_nullBodyId};
+    struct physics_terrain_chunk
+    {
+        craft_map blocks;
+        b3BodyId body{b3_nullBodyId};
+        int p{}, q{};
+    };
+    mutable std::unordered_map<std::uint64_t, physics_terrain_chunk> m_physics_terrain;
+    mutable std::unordered_set<std::uint64_t> m_dirty_physics_terrain;
     std::vector<physics_object> m_physics_objects;
     std::uint64_t m_physics_impact_count{};
     std::optional<std::array<float, 3>> m_physics_pending_impact;
@@ -142,6 +150,9 @@ private:
     void support_player_on_physics() noexcept;
 
     void reset_physics() noexcept;
+    void on_block_changed(int x, int y, int z, int w) const noexcept override;
+    void rebuild_physics_terrain(int p, int q) noexcept;
+    void steer_physics_objects(float step) noexcept;
     void destroy_physics() noexcept;
     void bump_player_with_spheres(float dt) noexcept;
     // Spawn point for the n-th body: its target distance is a low-discrepancy fraction of the maze's longest

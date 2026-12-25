@@ -226,7 +226,7 @@ std::string sdl_gl_helper::load_file_to_string(std::string_view path) noexcept
         SDL_LogError(SDL_LOG_CATEGORY_ERROR, "SDL_IOFromFile failed: %s", SDL_GetError());
         return "";
     }
-    const auto data_size = SDL_GetIOSize(io);
+    const auto data_size = static_cast<std::size_t>(SDL_GetIOSize(io));
     // Allocate memory for the file content + null terminator
     const auto data = static_cast<char *>(SDL_malloc(data_size + 1));
 
@@ -239,11 +239,11 @@ std::string sdl_gl_helper::load_file_to_string(std::string_view path) noexcept
 
     // Read file into memory
     // SDL_ReadIO returns the number of bytes read, or 0 on error or end of file
-    int nb_read_total = 0, nb_read_size = 1;
+    std::size_t nb_read_total = 0, nb_read_size = 1;
     auto buf = data;
     while (nb_read_total < data_size && nb_read_size != 0)
     {
-        nb_read_size = SDL_ReadIO(io, buf, (data_size - nb_read_total));
+        nb_read_size = SDL_ReadIO(io, buf, data_size - nb_read_total);
         nb_read_total += nb_read_size;
         buf += nb_read_size;
     }
@@ -534,7 +534,8 @@ int sdl_gl_helper::_gen_sign_buffer(float *data, const float x, const float y, c
         SDL_strlcpy(str, input, SDL_strlen(input) + 1);
         const int space_width = char_width(' ');
         int line_number = 0;
-        char *key1, *key2;
+        char *key1 = nullptr;
+        char *key2 = nullptr;
         char *line = tokenize(str, "\r\n", &key1);
         while (line)
         {

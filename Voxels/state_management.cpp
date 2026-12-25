@@ -123,8 +123,9 @@ namespace
         const auto filename = make_filename(active_player);
         const auto success = io.write_file(filename, artifacts);
         exporters.get(ArtifactIdentifier::WORLD_OBJ_1).set_download_ready(false);
-        SDL_Log("Write file '%s': %s (%zu bytes)\n", filename.c_str(),
-                success ? "SUCCESS" : "FAILED", artifacts.size());
+        SDL_Log("Write file '%s': %s (%llu bytes)\n", filename.c_str(),
+                success ? "SUCCESS" : "FAILED",
+                static_cast<unsigned long long>(artifacts.size()));
 #else
         SDL_Log("Web build: Artifacts ready for download via JavaScript\n");
 #endif
@@ -146,9 +147,11 @@ state::state(state_stack &stack, const context &context)
 {
 }
 
-bool state::draw_menu_button() const noexcept
+bool state::draw_menu_button(const editor_world *editor) const noexcept
 {
     bool clicked = false;
+    ImVec2 dashboard_pos;
+    ImVec2 dashboard_size;
     ImGui::SetNextWindowPos(ImVec2(12.f, 12.f), ImGuiCond_Always);
     if (ImGui::Begin("##mode_menu_button", nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration |
@@ -182,7 +185,14 @@ bool state::draw_menu_button() const noexcept
         ImGui::TextUnformatted("L: destroy  |  R: build  |  M: sample");
         ImGui::TextUnformatted("Scroll: change block  |  G: dashboard  |  Esc: cursor");
     }
+    dashboard_pos = ImGui::GetWindowPos();
+    dashboard_size = ImGui::GetWindowSize();
     ImGui::End();
+    if (editor)
+    {
+        editor->draw_ticker(dashboard_pos.x, dashboard_pos.y + dashboard_size.y + 8.f,
+                            dashboard_size.x * .75f);
+    }
     return clicked;
 }
 
@@ -447,7 +457,7 @@ void editor_state::draw() const noexcept
     {
         current_editor_world->draw();
     }
-    if (draw_menu_button())
+    if (draw_menu_button(current_editor_world ? &*current_editor_world : nullptr))
     {
         // No logner in editor_state , stop drawing menu button
         SDL_SetWindowRelativeMouseMode(get_context().ctx_sdl->window, false);
@@ -472,13 +482,27 @@ bool editor_state::physics_enabled() const noexcept
     return current_editor_world && current_editor_world->physics_enabled();
 }
 
+bool editor_state::activate_world() noexcept
+{
+    const auto &ctx = get_context();
+    auto &library = heightmap_library::instance();
+    library.ensure_loaded(ctx.ctx_db);
+    if (!library.current())
+        library.add(heightmap_params{}, ctx.ctx_db);
+    if (ctx.ctx_db && ctx.ctx_db->is_open() &&
+        (library.entries()[library.selected()].id <= 0 ||
+         !ctx.ctx_db->select_world(library.entries()[library.selected()].id)))
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not activate world; editor initialization stopped");
+        return false;
+    }
+    return true;
+}
+
 void editor_state::rebuild_world() noexcept
 {
     current_editor_world.reset();
-    if (const auto &ctx = get_context(); ctx.ctx_db)
-    {
-        ctx.ctx_db->flush();
-    }
+    world_activation_failed = !activate_world();
 }
 
 bool editor_state::update(const float delta_time, mazes::randomizer &rng) noexcept
@@ -489,8 +513,13 @@ bool editor_state::update(const float delta_time, mazes::randomizer &rng) noexce
     const bool active = stack.is_top(this);
     if (!current_editor_world)
     {
-        if (stack.resources_have_loaded())
+        if (stack.resources_have_loaded() && !world_activation_failed)
         {
+            if (!activate_world())
+            {
+                world_activation_failed = true;
+                return true;
+            }
             const auto new_world{
                 world_builder{}.with_sdl(*ctx.ctx_sdl).with_fonts(*ctx.ctx_fonts).with_shaders(*ctx.ctx_shaders).with_textures(*ctx.ctx_textures).with_bloom_passes(*ctx.ctx_bloom_passes).with_player(active_player).with_db(ctx.ctx_db)};
             current_editor_world.emplace(new_world);
@@ -737,7 +766,8 @@ void menu_state::draw_mode_sidebar() const noexcept
     {
         ImGui::TextUnformatted("No generated world selected.");
     }
-    ImGui::Text("Saved worlds: %zu", heightmap_library::instance().entries().size());
+    ImGui::Text("Saved worlds: %llu",
+                static_cast<unsigned long long>(heightmap_library::instance().entries().size()));
 
     ImGui::Separator();
     ImGui::TextWrapped("Adjust generation settings and preview the terrain here. Enter the editor when you're ready to build in real time.");
@@ -1076,11 +1106,10 @@ void menu_state::draw_player_tab() const noexcept
     ImGui::Text("Selected block: %s", item::to_block_name(
                                           static_cast<item::BlockType>(active_player->get_selected_item_index()))
                                           .data());
-
     const auto &icon = get_context().ctx_textures->get(TextureIdentifier::FLIPS_AND_ALE_ICON);
     if (icon.gl_texture != 0 && icon.width > 0 && icon.height > 0)
     {
-        ImGui::Image(reinterpret_cast<void *>(static_cast<intptr_t>(icon.gl_texture)), ImVec2(icon.width >> 1, icon.height >> 1));
+        ImGui::Image(icon.gl_texture, ImVec2(static_cast<float>(icon.width >> 1), static_cast<float>(icon.height >> 1)));
     }
 }
 
@@ -1108,12 +1137,12 @@ void menu_state::draw_exports_tab() const noexcept
     ImGui::BeginDisabled(library.entries().empty());
     if (ImGui::Button("Delete Selected", menu_button_size()))
     {
-        library.remove(library.selected(), get_context().ctx_db);
-        if (!library.current())
+        if (library.remove(library.selected(), get_context().ctx_db))
         {
-            library.add(heightmap_params{}, get_context().ctx_db);
+            if (!library.current())
+                library.add(heightmap_params{}, get_context().ctx_db);
+            rebuild_world_requested = true;
         }
-        rebuild_world_requested = true;
     }
     ImGui::EndDisabled();
     ImGui::Separator();
@@ -1143,7 +1172,7 @@ void menu_state::draw_exports_tab() const noexcept
 void menu_state::draw_physics_tab() const noexcept
 {
     auto *editor = get_stack().peek_state<editor_state *>();
-    ImGui::TextWrapped("Blocks and spheres are dropped along the maze's solution path, spaced by distance from the start.");
+    ImGui::TextWrapped("Blocks and spheres follow interpolated maze-path targets and collide with voxel terrain.");
     ImGui::Separator();
     if (auto *physics_world = editor ? editor->editor() : nullptr)
     {

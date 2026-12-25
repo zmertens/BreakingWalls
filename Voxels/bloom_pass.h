@@ -123,13 +123,13 @@ private:
     std::uint32_t m_quad_vbo{};
 
     // Cached uniform locations (set during init to avoid per-frame queries).
-    std::uint32_t m_blur_loc_horizontal{-1u};
-    std::uint32_t m_blur_loc_image{-1u};
-    std::uint32_t m_comp_loc_scene{-1u};
-    std::uint32_t m_comp_loc_bloom{-1u};
-    std::uint32_t m_comp_loc_strength{-1u};
-    std::uint32_t m_depth_field_loc_image{-1u};
-    std::uint32_t m_glass_resolve_loc_image{-1u};
+    std::int32_t m_blur_loc_horizontal{-1};
+    std::int32_t m_blur_loc_image{-1};
+    std::int32_t m_comp_loc_scene{-1};
+    std::int32_t m_comp_loc_bloom{-1};
+    std::int32_t m_comp_loc_strength{-1};
+    std::int32_t m_depth_field_loc_image{-1};
+    std::int32_t m_glass_resolve_loc_image{-1};
 
     std::uint32_t m_width{};
     std::uint32_t m_height{};

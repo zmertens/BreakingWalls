@@ -54,9 +54,9 @@ protected:
             return sah.get_leaf_cost(0, prim_count, bbox);
         }
 
-        BVH_ALWAYS_INLINE void add(const BBox& bbox, size_t prim_count = 1) {
-            this->bbox.extend(bbox);
-            this->prim_count += prim_count;
+        BVH_ALWAYS_INLINE void add(const BBox& bbox2, size_t prim_count2 = 1) {
+            this->bbox.extend(bbox2);
+            this->prim_count += prim_count2;
         }
 
         BVH_ALWAYS_INLINE void add(const Bin& bin) { add(bin.bbox, bin.prim_count); }

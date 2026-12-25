@@ -161,6 +161,7 @@ public:
 
     // Async artifact export
     void start_async_artifact_export() noexcept;
+    [[nodiscard]] bool is_artifact_export_running() const noexcept;
     [[nodiscard]] bool is_artifact_export_ready() const noexcept;
     [[nodiscard]] std::string get_artifact_export_result() noexcept;
 private:

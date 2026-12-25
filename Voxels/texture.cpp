@@ -19,7 +19,7 @@
 namespace
 {
     /// Create a rotated copy of RGBA texture data (180 degrees)
-    std::vector<std::uint8_t> create_rotated_180(const std::uint8_t *data, int width, int height) noexcept
+    std::vector<std::uint8_t> create_rotated_180(const std::uint8_t* data, int width, int height) noexcept
     {
         if (data == nullptr || width <= 0 || height <= 0)
         {
@@ -46,7 +46,7 @@ namespace
         return rotated;
     }
 
-    void log_gl_error(const char *step)
+    void log_gl_error(const char* step)
     {
         if (const GLenum error = glGetError(); error != GL_NO_ERROR)
         {
@@ -57,7 +57,7 @@ namespace
     }
 } // anonymous namespace
 
-texture::texture(texture &&other) noexcept
+texture::texture(texture&& other) noexcept
 {
     gl_texture = other.gl_texture;
     width = other.width;
@@ -70,7 +70,7 @@ texture::texture(texture &&other) noexcept
     other.pixels = nullptr;
 }
 
-texture &texture::operator=(texture &&other) noexcept
+texture& texture::operator=(texture&& other) noexcept
 {
     if (this != &other)
     {
@@ -129,11 +129,10 @@ bool texture::load_from_file(const std::string_view filepath, const std::uint32_
 
     stbi_set_flip_vertically_on_load(true);
 
-    int width, height;
     // n stores number of components (channels)
     int n;
 
-    auto buffer = sdl_gl_helper::load_file_binary(filepath);
+    const auto buffer = sdl_gl_helper::load_file_binary(filepath);
     if (buffer.empty())
     {
         SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to load file %s into memory\n", filepath.data());
@@ -141,7 +140,7 @@ bool texture::load_from_file(const std::string_view filepath, const std::uint32_
     }
 
     // Force RGBA (4 components) for consistency
-    auto *data = stbi_load_from_memory(buffer.data(), static_cast<int>(buffer.size()),
+    auto* data = stbi_load_from_memory(buffer.data(), static_cast<int>(buffer.size()),
                                        &width, &height, &n, 4);
 
     if (data == nullptr)
@@ -215,14 +214,14 @@ bool texture::load_target(const int w, const int h) noexcept
 
 /// Load texture from raw RGBA memory data
 /// @param data RGBA pixel data
-/// @param width texture width
-/// @param height texture height
+/// @param w texture width
+/// @param h texture height
 /// @param channel_offset texture unit offset (default 0)
 /// @param rotate_180 if true, rotate texture 180 degrees (default false)
-bool texture::load_from_memory(const std::uint8_t *data, const int width, const int height,
+bool texture::load_from_memory(const std::uint8_t* data, const int w, const int h,
                                const std::uint32_t channel_offset, const bool rotate_180) noexcept
 {
-    if (data == nullptr || width <= 0 || height <= 0)
+    if (data == nullptr || w <= 0 || h <= 0)
     {
         SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Invalid parameters for load_from_memory\n");
         return false;
@@ -237,12 +236,12 @@ bool texture::load_from_memory(const std::uint8_t *data, const int width, const 
     this->free();
 
     // If rotation requested, create rotated copy
-    const std::uint8_t *upload_data = data;
+    const std::uint8_t* upload_data = data;
     std::vector<std::uint8_t> rotated_buffer;
 
     if (rotate_180)
     {
-        rotated_buffer = create_rotated_180(data, width, height);
+        rotated_buffer = create_rotated_180(data, w, h);
         if (rotated_buffer.empty())
         {
             SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to create rotated texture copy\n");
@@ -251,7 +250,7 @@ bool texture::load_from_memory(const std::uint8_t *data, const int width, const 
         upload_data = rotated_buffer.data();
     }
 
-    this->pixels = const_cast<std::uint8_t *>(data);
+    this->pixels = const_cast<std::uint8_t*>(data);
 
     glGenTextures(1, &gl_texture);
     glActiveTexture(GL_TEXTURE0 + channel_offset);
@@ -264,7 +263,7 @@ bool texture::load_from_memory(const std::uint8_t *data, const int width, const 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     // Upload texture data - RGBA format (potentially rotated)
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0,
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, upload_data);
 
     // Generate mipmaps
@@ -277,8 +276,8 @@ bool texture::load_from_memory(const std::uint8_t *data, const int width, const 
         return false;
     }
 
-    this->width = width;
-    this->height = height;
+    this->width = w;
+    this->height = h;
 
     return true;
 }
@@ -286,45 +285,44 @@ bool texture::load_from_memory(const std::uint8_t *data, const int width, const 
 /// Update texture from raw RGBA memory data efficiently
 /// Uses glTexSubImage2D when dimensions match, otherwise reallocates
 /// @param data RGBA pixel data
-/// @param width new width
-/// @param height new height
+/// @param w new width
+/// @param h new height
 /// @param channel_offset texture unit offset
 /// @param rotate_180 if true, rotate texture 180 degrees (default false)
-bool texture::update_from_memory(const std::uint8_t *data, const int width, const int height,
+bool texture::update_from_memory(const std::uint8_t* data, const int w, const int h,
                                  const std::uint32_t channel_offset, const bool rotate_180) noexcept
 {
-    if (data == nullptr || width <= 0 || height <= 0)
+    if (data == nullptr || w <= 0 || h <= 0)
     {
         SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Invalid parameters for update_from_memory\n");
         return false;
     }
 
     // Enforce size constraints
-    if (width > MAX_TEXTURE_WIDTH || height > MAX_TEXTURE_HEIGHT)
+    if (w > MAX_TEXTURE_WIDTH || h > MAX_TEXTURE_HEIGHT)
     {
         SDL_LogError(SDL_LOG_CATEGORY_ERROR,
                      "Texture dimensions %dx%d exceed maximum %dx%d\n",
-                     width, height, MAX_TEXTURE_WIDTH, MAX_TEXTURE_HEIGHT);
+                     w, h, MAX_TEXTURE_WIDTH, MAX_TEXTURE_HEIGHT);
         return false;
     }
 
-    pixels = const_cast<std::uint8_t *>(data);
+    pixels = const_cast<std::uint8_t*>(data);
 
     // If texture doesn't exist or dimensions changed, reallocate
-    if (gl_texture == 0 || this->width != static_cast<std::uint32_t>(width) ||
-        this->height != static_cast<std::uint32_t>(height))
+    if (gl_texture == 0 || this->width != w || this->height != h)
     {
-        SDL_Log("Reallocating texture: %dx%d -> %dx%d\n", this->width, this->height, width, height);
-        return load_from_memory(data, width, height, channel_offset, rotate_180);
+        SDL_Log("Reallocating texture: %dx%d -> %dx%d\n", this->width, this->height, w, h);
+        return load_from_memory(data, w, h, channel_offset, rotate_180);
     }
 
     // If rotation requested, create rotated copy
-    const std::uint8_t *upload_data = data;
+    const std::uint8_t* upload_data = data;
     std::vector<std::uint8_t> rotated_buffer;
 
     if (rotate_180)
     {
-        rotated_buffer = create_rotated_180(data, width, height);
+        rotated_buffer = create_rotated_180(data, w, h);
         if (rotated_buffer.empty())
         {
             SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to create rotated texture copy\n");
@@ -345,7 +343,7 @@ bool texture::update_from_memory(const std::uint8_t *data, const int width, cons
     glBindTexture(GL_TEXTURE_2D, gl_texture);
     log_gl_error("glBindTexture");
 
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA,
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA,
                     GL_UNSIGNED_BYTE, upload_data);
     log_gl_error("glTexSubImage2D");
 
@@ -361,9 +359,9 @@ bool texture::update_from_memory(const std::uint8_t *data, const int width, cons
     return true;
 }
 
-bool texture::load_bmp_icon(SDL_Window *window, const std::string_view filepath) noexcept
+bool texture::load_bmp_icon(SDL_Window* window, const std::string_view filepath) noexcept
 {
-    if (SDL_Surface *bmp_surface = SDL_LoadBMP(filepath.data()))
+    if (SDL_Surface* bmp_surface = SDL_LoadBMP(filepath.data()))
     {
         SDL_SetWindowIcon(window, bmp_surface);
         SDL_DestroySurface(bmp_surface);

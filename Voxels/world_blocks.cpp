@@ -141,6 +141,7 @@ void world::set_block(const int x, const int y, const int z, const int w) const 
     const int p = chunked(static_cast<float>(x));
     const int q = chunked(static_cast<float>(z));
     _set_block(p, q, x, y, z, w, 1);
+    on_block_changed(x, y, z, w);
     for (int dx = -1; dx <= 1; dx++)
     {
         for (int dz = -1; dz <= 1; dz++)
@@ -155,6 +156,8 @@ void world::set_block(const int x, const int y, const int z, const int w) const 
         }
     }
 }
+
+void world::on_block_changed(int, int, int, int) const noexcept {}
 
 int world::get_block(const int x, const int y, const int z) const noexcept
 {

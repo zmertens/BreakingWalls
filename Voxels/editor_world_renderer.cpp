@@ -328,13 +328,25 @@ void editor_world::render_physics() const noexcept
 
 void editor_world::draw_physics_controls() const noexcept
 {
+    if (!B3_IS_NON_NULL(m_physics_world))
+    {
+        if (!world_heightmap || world_heightmap->maze.empty())
+            ImGui::TextUnformatted("Physics requires a maze layout. Older saves cannot recover their maze.");
+        else
+        {
+            ImGui::TextUnformatted("Physics could not be initialized.");
+            if (ImGui::Button("Retry physics"))
+                m_physics_reset_requested = true;
+        }
+        return;
+    }
     ImGui::Checkbox("Paused", &m_physics_paused);
-    ImGui::Text("Blocks: %zu  Spheres: %zu  /  %zu",
-                static_cast<std::size_t>(std::ranges::count_if(
+    ImGui::Text("Blocks: %llu  Spheres: %llu  /  %llu",
+                static_cast<unsigned long long>(std::ranges::count_if(
                     m_physics_objects, [](const physics_object &object) { return !object.sphere; })),
-                static_cast<std::size_t>(std::ranges::count_if(
+                static_cast<unsigned long long>(std::ranges::count_if(
                     m_physics_objects, [](const physics_object &object) { return object.sphere; })),
-                MAX_PHYSICS_OBJECTS);
+                static_cast<unsigned long long>(MAX_PHYSICS_OBJECTS));
     ImGui::Text("Collision impacts: %llu",
                 static_cast<unsigned long long>(m_physics_impact_count));
     if (m_physics_objects.size() < MAX_PHYSICS_OBJECTS)
@@ -354,7 +366,7 @@ void editor_world::draw_physics_controls() const noexcept
     ImGui::SameLine();
     if (ImGui::Button("Reset stack"))
         m_physics_reset_requested = true;
-    ImGui::TextUnformatted("Bodies spawn along the maze path by distance from the start.");
+    ImGui::TextUnformatted("Bodies follow the maze path and respond to collisions.");
 }
 
 void editor_world::render_player(const std::uint32_t texture) const noexcept
@@ -569,48 +581,31 @@ void editor_world::render_player(const std::uint32_t texture) const noexcept
     }
 }
 
-void editor_world::render_ticker(const std::uint32_t font) const noexcept
+void editor_world::draw_ticker(const float x, const float y, const float width) const noexcept
 {
-    if (!ticker.enabled() || ticker.get_message().empty())
+    if (!active_player->get_configs().show_tickerbox() || ticker.get_message().empty())
     {
         return;
     }
-    const auto [w, h] = simple_direct_medialayer->get_window_size();
-    constexpr float MAX_WIDTH_FRACTION = 0.12f;
-    const float n = 14.0f * std::max(1.0f, ImGui::GetIO().FontGlobalScale);
-    const auto max_chars = static_cast<std::size_t>(std::max(1.0f, MAX_WIDTH_FRACTION * static_cast<float>(w) / n));
-    const auto text = ticker.visible_text(max_chars);
-    if (text.empty())
+
+    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(width, 0.f), ImGuiCond_Always);
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs |
+                                       ImGuiWindowFlags_AlwaysAutoResize;
+    if (ImGui::Begin("##editor_ticker", nullptr, flags))
     {
-        return;
+        const auto &message = ticker.get_message();
+        float max_char_width = ImGui::CalcTextSize(" ").x;
+        for (const char &character : message)
+        {
+            max_char_width = std::max(max_char_width, ImGui::CalcTextSize(&character, &character + 1).x);
+        }
+        const float available_width = ImGui::GetContentRegionAvail().x;
+        const auto max_chars = static_cast<std::size_t>(
+            std::max(1.f, available_width / std::max(1.f, max_char_width)));
+        const auto text = ticker.visible_text(max_chars);
+        ImGui::TextUnformatted(text.c_str());
     }
-    // Sits under the MENU button (12px margin); the 2D pass has its origin at the bottom-left.
-    const float top = 12.0f + ImGui::GetFrameHeight() + 16.0f;
-    const float y = static_cast<float>(h) - top - n;
-    render_text(font, 0, 12.0f + n * 0.5f, y, n, text);
-}
-
-void editor_world::render_text(const std::uint32_t font, const int justify,
-                        float x, const float y, const float n, const std::string_view text) const noexcept
-{
-    while (glGetError() != GL_NO_ERROR) {}
-
-    float matrix[16];
-    begin_2d_pass(&s_text_attrib, matrix);
-
-    glUniform1i(s_text_attrib.sampler, static_cast<int>(TextureIdentifier::BITMAP_FONT));
-    glUniform1i(s_text_attrib.extra1, 0);
-
-    glActiveTexture(GL_TEXTURE0 + static_cast<unsigned int>(TextureIdentifier::BITMAP_FONT));
-    glBindTexture(GL_TEXTURE_2D, font);
-
-    const GLsizei length = static_cast<GLsizei>(text.length());
-    if (length <= 0) return;
-
-    x -= n * justify * (length - 1) / 2;
-    const GLuint buffer = sdl_gl_helper::gen_text_buffer(x, y, n, text);
-    if (buffer == 0) return;
-
-    sdl_gl_helper::draw_text(&s_text_attrib, buffer, length);
-    sdl_gl_helper::del_buffer(buffer);
+    ImGui::End();
 }

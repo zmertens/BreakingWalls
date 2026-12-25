@@ -204,7 +204,7 @@ const heightmap_material &heightmap::material_for(const float elevation) noexcep
     return HEIGHTMAP_MATERIALS.back();
 }
 
-maze_field make_maze_field(const mazes::configurator &config)
+maze_field make_maze_field(const mazes::configurator &config, const int seed)
 {
     const auto app = mazes::runtime_app::instance();
     if (!app)
@@ -213,12 +213,11 @@ maze_field make_maze_field(const mazes::configurator &config)
         return {};
     }
 
-    thread_local mazes::randomizer rng{};
     const std::string request = "--rows=" + std::to_string(config.rows()) +
                                 " --columns=" + std::to_string(config.columns()) +
                                 " --levels=1 --algo=" + std::string{mazes::to_sv_from_algo(config.algo_id())} +
-                                " --seed=" + std::to_string(rng.get_int(0, 1'000)) +
-                                " --output=obj";
+                                " --seed=" + std::to_string(seed) +
+                                " --distances=[0:-1] --output=obj";
 
     // Reconstruct the wall raster from MazeBuilder's Wavefront OBJ output.
     const auto topo = parse_maze_obj(app->apply(request));
@@ -240,7 +239,26 @@ maze_field make_maze_field(const mazes::configurator &config)
             field.walls[cell_index(static_cast<int>(col) * 2 + 1, static_cast<int>(row) * 2 + 1)] = 0u;
     }
 
-    // Breadth-first distances from the first cell, remembering parents to recover the longest path.
+    return maze_field::from_walls(field.width, field.height, std::move(field.walls));
+}
+
+maze_field maze_field::from_walls(const int width, const int height, std::vector<std::uint8_t> walls)
+{
+    constexpr int max_dimension = 1025;
+    if (width < 3 || height < 3 || width > max_dimension || height > max_dimension ||
+        width % 2 == 0 || height % 2 == 0 ||
+        walls.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) ||
+        walls[static_cast<std::size_t>(width) + 1] != 0 ||
+        std::ranges::any_of(walls, [](const auto value) { return value != 0 && value != 255; }))
+        return {};
+    maze_field field;
+    field.width = width;
+    field.height = height;
+    field.walls = std::move(walls);
+    const auto cell_index = [&](const int x, const int y)
+    { return static_cast<std::size_t>(y) * static_cast<std::size_t>(field.width) + static_cast<std::size_t>(x); };
+
+    // OBJ contains walls but not the distance labels; derive distances from the same passages.
     field.distance.assign(field.walls.size(), -1);
     std::vector<int> parent(field.walls.size(), -1);
     std::deque<std::pair<int, int>> queue;
@@ -254,7 +272,7 @@ maze_field make_maze_field(const mazes::configurator &config)
         const auto here = cell_index(x, y);
         if (field.distance[here] > field.distance[static_cast<std::size_t>(farthest)])
             farthest = static_cast<int>(here);
-        for (const auto [dx, dy] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}})
+        for (const auto &[dx, dy] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}})
         {
             const int nx = x + dx, ny = y + dy;
             if (nx < 0 || ny < 0 || nx >= field.width || ny >= field.height || field.walls[cell_index(nx, ny)] != 0u ||
@@ -367,7 +385,7 @@ heightmap generate_heightmap(const heightmap_params &params)
     std::vector<float> decoded;
     if (params.apply_maze)
     {
-        auto field = make_maze_field(params.maze);
+        auto field = make_maze_field(params.maze, params.seed);
         if (!field.empty())
         {
             const auto image = write_maze_image(field, map.side);
@@ -545,16 +563,35 @@ void heightmap_library::ensure_loaded(db_manager *db)
         map->data.resize(record.data.size());
         std::ranges::transform(record.data, map->data.begin(), [](const std::uint8_t b)
                                { return static_cast<float>(b) / 255.0f; });
+        if (record.maze)
+        {
+            map->maze = maze_field::from_walls(record.maze->width, record.maze->height,
+                                               std::move(record.maze->walls));
+            if (map->maze.empty())
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Invalid maze topology for heightmap %d", record.id);
+        }
         m_entries.push_back({record.id, std::move(map)});
     }
     m_selected = m_entries.empty() ? 0 : m_entries.size() - 1;
+    const int active_id = db->active_world();
+    for (std::size_t i = 0; i < m_entries.size(); ++i)
+    {
+        if (m_entries[i].id == active_id)
+        {
+            m_selected = i;
+            break;
+        }
+    }
 }
 
 std::shared_ptr<const heightmap> heightmap_library::add(const heightmap_params &params, db_manager *db)
 {
     ensure_loaded(db);
     auto map = std::make_shared<heightmap>(generate_heightmap(params));
-    const int id = db ? db->save_heightmap(map->name, map->side, map->max_height, quantize(map->data)) : 0;
+    std::optional<db_manager::maze_record> maze;
+    if (!map->maze.empty())
+        maze = db_manager::maze_record{map->maze.width, map->maze.height, map->maze.walls};
+    const int id = db ? db->save_heightmap(map->name, map->side, map->max_height, quantize(map->data), maze) : 0;
     m_entries.push_back({id, map});
     m_selected = m_entries.size() - 1;
     return map;
@@ -566,15 +603,19 @@ void heightmap_library::select(const std::size_t index)
         m_selected = index;
 }
 
-void heightmap_library::remove(const std::size_t index, db_manager *db)
+bool heightmap_library::remove(const std::size_t index, db_manager *db)
 {
     if (index >= m_entries.size())
-        return;
-    if (db)
-        db->delete_heightmap(m_entries[index].id);
+        return false;
+    if (db && db->is_open() && m_entries[index].id > 0 && !db->delete_heightmap(m_entries[index].id))
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not delete world %d", m_entries[index].id);
+        return false;
+    }
     m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(index));
     if (m_selected > index || m_selected >= m_entries.size())
         m_selected = m_selected > 0 ? m_selected - 1 : 0;
+    return true;
 }
 
 std::shared_ptr<const heightmap> heightmap_library::current() const noexcept

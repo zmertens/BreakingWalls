@@ -425,7 +425,7 @@ int world::hit_test(const int previous, const float x, const float y, const floa
 int world::hit_test_face(int *x, int *y, int *z, int *face) const noexcept
 {
     const player::position *s = &active_player->pos;
-    if (int w = this->hit_test(0, s->x, s->y, s->z, s->rx, s->ry, x, y, z);
+    if (const int w{this->hit_test(0, s->x, s->y, s->z, s->rx, s->ry, x, y, z)};
         item::is_obstacle(w))
     {
         int hx, hy, hz;
@@ -453,10 +453,12 @@ int world::hit_test_face(int *x, int *y, int *z, int *face) const noexcept
         }
         if (dx == 0 && dy == 1 && dz == 0)
         {
-            auto degrees = SDL_roundf(static_cast<float>(matrix::to_degrees(SDL_atan2(s->x - hx, s->z - hz))));
+            auto degrees = SDL_roundf(matrix::to_degrees(SDL_atan2f(s->x - static_cast<float>(hx), s->z - static_cast<float>(hz))));
             if (degrees < 0.f)
+            {
                 degrees += 360.f;
-            const auto top = static_cast<int>(((degrees + 45.f) / 90.f)) % 4;
+            }
+                const auto top = static_cast<int>(((degrees + 45.f) / 90.f)) % 4;
             *face = 4 + top;
             return 1;
         }

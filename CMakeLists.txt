@@ -41,3 +41,8 @@ set(BREAKING_WALLS_APP_NAME "Breaking_Walls_App")
 
 add_subdirectory(Extlibs/bvhv2)
 add_subdirectory(Voxels)
+
+include(CTest)
+if(BUILD_TESTING AND NOT EMSCRIPTEN)
+    add_subdirectory(tests)
+endif()

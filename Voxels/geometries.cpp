@@ -1,6 +1,7 @@
 #include "geometries.h"
 
 #include <array>
+#include <cstdint>
 #include <mutex>
 #include <string>
 
@@ -15,89 +16,94 @@
 #include "matrix.h"
 
 void geometries::make_cube_faces(
-    float *data, float ao[6][4], float light[6][4],
-    int left, int right, int top, int bottom, int front, int back,
-    int wleft, int wright, int wtop, int wbottom, int wfront, int wback,
-    float x, float y, float z, float n) noexcept
+    float* data, float ao[6][4], float light[6][4],
+    const int left, const int right, const int top, const int bottom, const int front, const int back,
+    const int wleft, const int wright, const int wtop, const int wbottom, const int wfront, const int wback,
+    const float x, const float y, const float z, const float n) noexcept
 {
-    static const float positions[6][4][3] = {
+    static const std::int8_t positions[6][4][3] = {
         {{-1, -1, -1}, {-1, -1, +1}, {-1, +1, -1}, {-1, +1, +1}},
         {{+1, -1, -1}, {+1, -1, +1}, {+1, +1, -1}, {+1, +1, +1}},
         {{-1, +1, -1}, {-1, +1, +1}, {+1, +1, -1}, {+1, +1, +1}},
         {{-1, -1, -1}, {-1, -1, +1}, {+1, -1, -1}, {+1, -1, +1}},
         {{-1, -1, -1}, {-1, +1, -1}, {+1, -1, -1}, {+1, +1, -1}},
-        {{-1, -1, +1}, {-1, +1, +1}, {+1, -1, +1}, {+1, +1, +1}}};
-    static const float normals[6][3] = {
+        {{-1, -1, +1}, {-1, +1, +1}, {+1, -1, +1}, {+1, +1, +1}}
+    };
+    static const std::int8_t normals[6][3] = {
         {-1, 0, 0},
         {+1, 0, 0},
         {0, +1, 0},
         {0, -1, 0},
         {0, 0, -1},
-        {0, 0, +1}};
-    static const float uvs[6][4][2] = {
+        {0, 0, +1}
+    };
+    static const std::int8_t uvs[6][4][2] = {
         {{0, 0}, {1, 0}, {0, 1}, {1, 1}},
         {{1, 0}, {0, 0}, {1, 1}, {0, 1}},
         {{0, 1}, {0, 0}, {1, 1}, {1, 0}},
         {{0, 0}, {0, 1}, {1, 0}, {1, 1}},
         {{0, 0}, {0, 1}, {1, 0}, {1, 1}},
-        {{1, 0}, {1, 1}, {0, 0}, {0, 1}}};
-    static const float indices[6][6] = {
+        {{1, 0}, {1, 1}, {0, 0}, {0, 1}}
+    };
+    static const std::int8_t indices[6][6] = {
         {0, 3, 2, 0, 1, 3},
         {0, 3, 1, 0, 2, 3},
         {0, 3, 2, 0, 1, 3},
         {0, 3, 1, 0, 2, 3},
         {0, 3, 2, 0, 1, 3},
-        {0, 3, 1, 0, 2, 3}};
-    static const float flipped[6][6] = {
+        {0, 3, 1, 0, 2, 3}
+    };
+    static const std::int8_t flipped[6][6] = {
         {0, 1, 2, 1, 3, 2},
         {0, 2, 1, 2, 3, 1},
         {0, 1, 2, 1, 3, 2},
         {0, 2, 1, 2, 3, 1},
         {0, 1, 2, 1, 3, 2},
-        {0, 2, 1, 2, 3, 1}};
-    float *d = data;
-    float s = 0.0625;
-    float a = 0 + 1 / 2048.0;
-    float b = s - 1 / 2048.0;
-    int faces[6] = {left, right, top, bottom, front, back};
-    int tiles[6] = {wleft, wright, wtop, wbottom, wfront, wback};
+        {0, 2, 1, 2, 3, 1}
+    };
+    float* d = data;
+    constexpr float s = 0.0625f;
+    constexpr float a = 0.f + 1.f / 2048.0f;
+    constexpr float b = s - 1.f / 2048.0f;
+    const int faces[6] = {left, right, top, bottom, front, back};
+    const int tiles[6] = {wleft, wright, wtop, wbottom, wfront, wback};
     for (int i = 0; i < 6; i++)
     {
         if (faces[i] == 0)
         {
             continue;
         }
-        float du = (tiles[i] % 16) * s;
-        float dv = (tiles[i] / 16) * s;
-        int flip = ao[i][0] + ao[i][3] > ao[i][1] + ao[i][2];
+        const float du = static_cast<float>(tiles[i] % 16) * s;
+        const float dv = static_cast<float>(tiles[i] / 16) * s;
+        const int flip = ao[i][0] + ao[i][3] > ao[i][1] + ao[i][2];
         for (int v = 0; v < 6; v++)
         {
-            int j = flip ? flipped[i][v] : indices[i][v];
-            *(d++) = x + n * positions[i][j][0];
-            *(d++) = y + n * positions[i][j][1];
-            *(d++) = z + n * positions[i][j][2];
-            *(d++) = normals[i][0];
-            *(d++) = normals[i][1];
-            *(d++) = normals[i][2];
-            *(d++) = du + (uvs[i][j][0] ? b : a);
-            *(d++) = dv + (uvs[i][j][1] ? b : a);
-            *(d++) = ao[i][j];
-            *(d++) = light[i][j];
+            const auto j = static_cast<unsigned char>(flip ? flipped[i][v] : indices[i][v]);
+            *d++ = x + n * static_cast<float>(positions[i][j][0]);
+            *d++ = y + n * static_cast<float>(positions[i][j][1]);
+            *d++ = z + n * static_cast<float>(positions[i][j][2]);
+            *d++ = static_cast<float>(normals[i][0]);
+            *d++ = static_cast<float>(normals[i][1]);
+            *d++ = static_cast<float>(normals[i][2]);
+            *d++ = du + (uvs[i][j][0] ? b : a);
+            *d++ = dv + (uvs[i][j][1] ? b : a);
+            *d++ = ao[i][j];
+            *d++ = light[i][j];
         }
     }
 }
 
 void geometries::make_cube(
-    float *data, float ao[6][4], float light[6][4],
-    int left, int right, int top, int bottom, int front, int back,
-    float x, float y, float z, float n, int w) noexcept
+    float* data, float ao[6][4], float light[6][4],
+    const int left, const int right, const int top, const int bottom, const int front, const int back,
+    const float x, const float y, const float z, const float n, const int w) noexcept
 {
-    int wleft = item::BLOCKS[w][0];
-    int wright = item::BLOCKS[w][1];
-    int wtop = item::BLOCKS[w][2];
-    int wbottom = item::BLOCKS[w][3];
-    int wfront = item::BLOCKS[w][4];
-    int wback = item::BLOCKS[w][5];
+    const int wleft = item::BLOCKS[w][0];
+    const int wright = item::BLOCKS[w][1];
+    const int wtop = item::BLOCKS[w][2];
+    const int wbottom = item::BLOCKS[w][3];
+    const int wfront = item::BLOCKS[w][4];
+    const int wback = item::BLOCKS[w][5];
     make_cube_faces(
         data, ao, light,
         left, right, top, bottom, front, back,
@@ -106,48 +112,52 @@ void geometries::make_cube(
 }
 
 void geometries::make_plant(
-    float *data, float ao, float light,
-    float px, float py, float pz, float n, int w, float rotation) noexcept
+    float* data, const float ao, const float light,
+    const float px, const float py, const float pz, const float n, const int w, const float rotation) noexcept
 {
-    static const float positions[4][4][3] = {
+    static constexpr float positions[4][4][3] = {
         {{0, -1, -1}, {0, -1, +1}, {0, +1, -1}, {0, +1, +1}},
         {{0, -1, -1}, {0, -1, +1}, {0, +1, -1}, {0, +1, +1}},
         {{-1, -1, 0}, {-1, +1, 0}, {+1, -1, 0}, {+1, +1, 0}},
-        {{-1, -1, 0}, {-1, +1, 0}, {+1, -1, 0}, {+1, +1, 0}}};
-    static const float normals[4][3] = {
+        {{-1, -1, 0}, {-1, +1, 0}, {+1, -1, 0}, {+1, +1, 0}}
+    };
+    static constexpr float normals[4][3] = {
         {-1, 0, 0},
         {+1, 0, 0},
         {0, 0, -1},
-        {0, 0, +1}};
-    static const float uvs[4][4][2] = {
+        {0, 0, +1}
+    };
+    static constexpr float uvs[4][4][2] = {
         {{0, 0}, {1, 0}, {0, 1}, {1, 1}},
         {{1, 0}, {0, 0}, {1, 1}, {0, 1}},
         {{0, 0}, {0, 1}, {1, 0}, {1, 1}},
-        {{1, 0}, {1, 1}, {0, 0}, {0, 1}}};
+        {{1, 0}, {1, 1}, {0, 0}, {0, 1}}
+    };
     static const float indices[4][6] = {
         {0, 3, 2, 0, 1, 3},
         {0, 3, 1, 0, 2, 3},
         {0, 3, 2, 0, 1, 3},
-        {0, 3, 1, 0, 2, 3}};
-    float *d = data;
-    float s = 0.0625;
-    float a = 0 + 1 / 2048.0;
-    float b = s - 1 / 2048.0;
-    float du = (item::PLANTS[w] % 16) * s;
-    float dv = (item::PLANTS[w] / 16) * s;
+        {0, 3, 1, 0, 2, 3}
+    };
+    float* d = data;
+    constexpr float s = 0.0625;
+    constexpr float a = 0 + 1 / 2048.0;
+    constexpr float b = s - 1 / 2048.0;
+    const float du = static_cast<float>(item::PLANTS[w] % 16) * s;
+    const float dv = static_cast<float>(item::PLANTS[w] / 16) * s;
     for (int i = 0; i < 4; i++)
     {
         for (int v = 0; v < 6; v++)
         {
-            int j = indices[i][v];
+            auto j = static_cast<unsigned int>(indices[i][v]);
             *(d++) = n * positions[i][j][0];
             *(d++) = n * positions[i][j][1];
             *(d++) = n * positions[i][j][2];
             *(d++) = normals[i][0];
             *(d++) = normals[i][1];
             *(d++) = normals[i][2];
-            *(d++) = du + (uvs[i][j][0] ? b : a);
-            *(d++) = dv + (uvs[i][j][1] ? b : a);
+            *(d++) = du + (static_cast<bool>(uvs[i][j][0]) ? b : a);
+            *(d++) = dv + (static_cast<bool>(uvs[i][j][1]) ? b : a);
             *(d++) = ao;
             *(d++) = light;
         }
@@ -164,24 +174,25 @@ void geometries::make_plant(
 }
 
 void geometries::make_player(
-    float *data,
+    float* data,
     const float x, const float y, const float z, const float rx, const float ry,
     const float sx, const float sy, const float sz,
     const float lean_x, const float lean_z) noexcept
 {
     float ao[6][4]{};
     float light[6][4] = {
-        {0.8, 0.8, 0.8, 0.8},
-        {0.8, 0.8, 0.8, 0.8},
-        {0.8, 0.8, 0.8, 0.8},
-        {0.8, 0.8, 0.8, 0.8},
-        {0.8, 0.8, 0.8, 0.8},
-        {0.8, 0.8, 0.8, 0.8}};
+        {0.8f, 0.8f, 0.8f, 0.8f},
+        {0.8f, 0.8f, 0.8f, 0.8f},
+        {0.8f, 0.8f, 0.8f, 0.8f},
+        {0.8f, 0.8f, 0.8f, 0.8f},
+        {0.8f, 0.8f, 0.8f, 0.8f},
+        {0.8f, 0.8f, 0.8f, 0.8f}
+    };
     make_cube_faces(
         data, ao, light,
         1, 1, 1, 1, 1, 1,
         226, 224, 241, 209, 225, 227,
-        0, 0, 0, 0.4);
+        0, 0, 0, 0.4f);
     for (int i = 0; i < 36; ++i)
     {
         data[i * 10 + 0] *= sx;
@@ -208,7 +219,7 @@ void geometries::make_player(
     }
 }
 
-void geometries::make_cube_wireframe(float *data, const float x, const float y, const float z, const float n) noexcept
+void geometries::make_cube_wireframe(float* data, const float x, const float y, const float z, const float n) noexcept
 {
     static const float positions[8][3] = {
         {-1, -1, -1},
@@ -218,15 +229,16 @@ void geometries::make_cube_wireframe(float *data, const float x, const float y, 
         {+1, -1, -1},
         {+1, -1, +1},
         {+1, +1, -1},
-        {+1, +1, +1}};
+        {+1, +1, +1}
+    };
     static const int indices[24] = {
         0, 1, 0, 2, 0, 4, 1, 3,
         1, 5, 2, 3, 2, 6, 3, 7,
-        4, 5, 4, 6, 5, 7, 6, 7};
-    float *d = data;
-    for (int i = 0; i < 24; i++)
+        4, 5, 4, 6, 5, 7, 6, 7
+    };
+    float* d = data;
+    for (const int j : indices)
     {
-        int j = indices[i];
         *(d++) = x + n * positions[j][0];
         *(d++) = y + n * positions[j][1];
         *(d++) = z + n * positions[j][2];
@@ -234,16 +246,16 @@ void geometries::make_cube_wireframe(float *data, const float x, const float y, 
 }
 
 void geometries::make_character(
-    float *data,
+    float* data,
     const float x, const float y, const float n, const float m, const char c) noexcept
 {
-    float *d = data;
+    float* d = data;
     constexpr float s = 0.0625;
     constexpr float a = s;
     constexpr float b = s * 2;
     const int w = c - 32;
-    const float du = (w % 16) * a;
-    const float dv = 1 - (w / 16) * b - b;
+    const float du = static_cast<float>(w % 16) * a;
+    const float dv = 1.f - static_cast<float>(w / 16) * b - b;
     *(d++) = x - n;
     *(d++) = y - m;
     *(d++) = du + 0;
@@ -271,7 +283,7 @@ void geometries::make_character(
 }
 
 void geometries::make_character_3d(
-    float *data, float x, float y, float z, float n, int face, char c) noexcept
+    float* data, float x, float y, float z, const float n, const int face, const char c) noexcept
 {
     static const float positions[8][6][3] = {
         {{0, -2, -1}, {0, +2, +1}, {0, +2, -1}, {0, -2, -1}, {0, -2, +1}, {0, +2, +1}},
@@ -281,7 +293,8 @@ void geometries::make_character_3d(
         {{-1, 0, +2}, {+1, 0, +2}, {+1, 0, -2}, {-1, 0, +2}, {+1, 0, -2}, {-1, 0, -2}},
         {{-2, 0, +1}, {+2, 0, -1}, {-2, 0, -1}, {-2, 0, +1}, {+2, 0, +1}, {+2, 0, -1}},
         {{+1, 0, +2}, {-1, 0, -2}, {-1, 0, +2}, {+1, 0, +2}, {+1, 0, -2}, {-1, 0, -2}},
-        {{+2, 0, -1}, {-2, 0, +1}, {+2, 0, +1}, {+2, 0, -1}, {-2, 0, -1}, {-2, 0, +1}}};
+        {{+2, 0, -1}, {-2, 0, +1}, {+2, 0, +1}, {+2, 0, -1}, {-2, 0, -1}, {-2, 0, +1}}
+    };
     static const float uvs[8][6][2] = {
         {{0, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}, {1, 1}},
         {{1, 0}, {0, 1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}},
@@ -290,7 +303,8 @@ void geometries::make_character_3d(
         {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}},
         {{0, 1}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}},
         {{0, 1}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}},
-        {{0, 1}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}}};
+        {{0, 1}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}}
+    };
     static const float offsets[8][3] = {
         {-1, 0, 0},
         {+1, 0, 0},
@@ -301,103 +315,98 @@ void geometries::make_character_3d(
         {0, +1, 0},
         {0, +1, 0},
     };
-    float *d = data;
-    float s = 0.0625;
-    float pu = s / 5;
-    float pv = s / 2.5;
-    float u1 = pu;
-    float v1 = pv;
-    float u2 = s - pu;
-    float v2 = s * 2 - pv;
-    float p = 0.5;
-    int w = c - 32;
-    float du = (w % 16) * s;
-    float dv = 1 - (w / 16 + 1) * s * 2;
+    float* d = data;
+    constexpr float s = 0.0625f;
+    constexpr float pu = s / 5.f;
+    constexpr float pv = s / 2.5f;
+    constexpr float u1 = pu;
+    constexpr float v1 = pv;
+    constexpr float u2 = s - pu;
+    constexpr float v2 = s * 2 - pv;
+    constexpr float p = 0.5f;
+    const int w = c - 32;
+    const float du = static_cast<float>(w % 16) * s;
+    const float dv = 1.f - static_cast<float>(SDL_floor(static_cast<float>(w) / 16) + 1) * s * 2;
     x += p * offsets[face][0];
     y += p * offsets[face][1];
     z += p * offsets[face][2];
     for (int i = 0; i < 6; i++)
     {
-        *(d++) = x + n * positions[face][i][0];
-        *(d++) = y + n * positions[face][i][1];
-        *(d++) = z + n * positions[face][i][2];
-        *(d++) = du + (uvs[face][i][0] ? u2 : u1);
-        *(d++) = dv + (uvs[face][i][1] ? v2 : v1);
+        *d++ = x + n * positions[face][i][0];
+        *d++ = y + n * positions[face][i][1];
+        *d++ = z + n * positions[face][i][2];
+        *d++ = du + (static_cast<bool>(uvs[face][i][0]) ? u2 : u1);
+        *d++ = dv + (static_cast<bool>(uvs[face][i][1]) ? v2 : v1);
     }
 }
 
 int geometries::_make_sphere(
-    float *data, float r, int detail,
-    float *a, float *b, float *c,
-    float *ta, float *tb, float *tc) noexcept
+    float* data, const float r, const int detail,
+    float* a, float* b, float* c,
+    float* ta, float* tb, float* tc) noexcept
 {
     if (detail == 0)
     {
-        float *d = data;
-        *(d++) = a[0] * r;
-        *(d++) = a[1] * r;
-        *(d++) = a[2] * r;
-        *(d++) = a[0];
-        *(d++) = a[1];
-        *(d++) = a[2];
-        *(d++) = ta[0];
-        *(d++) = ta[1];
-        *(d++) = b[0] * r;
-        *(d++) = b[1] * r;
-        *(d++) = b[2] * r;
-        *(d++) = b[0];
-        *(d++) = b[1];
-        *(d++) = b[2];
-        *(d++) = tb[0];
-        *(d++) = tb[1];
-        *(d++) = c[0] * r;
-        *(d++) = c[1] * r;
-        *(d++) = c[2] * r;
-        *(d++) = c[0];
-        *(d++) = c[1];
-        *(d++) = c[2];
-        *(d++) = tc[0];
-        *(d++) = tc[1];
+        float* d = data;
+        *d++ = a[0] * r;
+        *d++ = a[1] * r;
+        *d++ = a[2] * r;
+        *d++ = a[0];
+        *d++ = a[1];
+        *d++ = a[2];
+        *d++ = ta[0];
+        *d++ = ta[1];
+        *d++ = b[0] * r;
+        *d++ = b[1] * r;
+        *d++ = b[2] * r;
+        *d++ = b[0];
+        *d++ = b[1];
+        *d++ = b[2];
+        *d++ = tb[0];
+        *d++ = tb[1];
+        *d++ = c[0] * r;
+        *d++ = c[1] * r;
+        *d++ = c[2] * r;
+        *d++ = c[0];
+        *d++ = c[1];
+        *d++ = c[2];
+        *d++ = tc[0];
+        *d = tc[1];
         return 1;
     }
-    else
+    float ab[3], ac[3], bc[3];
+    for (int i = 0; i < 3; i++)
     {
-        float ab[3], ac[3], bc[3];
-        for (int i = 0; i < 3; i++)
-        {
-            ab[i] = (a[i] + b[i]) / 2;
-            ac[i] = (a[i] + c[i]) / 2;
-            bc[i] = (b[i] + c[i]) / 2;
-        }
-        matrix::normalize(ab + 0, ab + 1, ab + 2);
-        matrix::normalize(ac + 0, ac + 1, ac + 2);
-        matrix::normalize(bc + 0, bc + 1, bc + 2);
-        float tab[2], tac[2], tbc[2];
-        tab[0] = 0.f;
-        tab[1] = 1.f - SDL_acosf(ab[1]) / matrix::MAT_PI_VAL;
-        tac[0] = 0.f;
-        tac[1] = 1.f - SDL_acosf(ac[1]) / matrix::MAT_PI_VAL;
-        tbc[0] = 0.f;
-        tbc[1] = 1.f - SDL_acosf(bc[1]) / matrix::MAT_PI_VAL;
-        int total = 0;
-        int n;
-        n = _make_sphere(data, r, detail - 1, a, ab, ac, ta, tab, tac);
-        total += n;
-        data += n * 24;
-        n = _make_sphere(data, r, detail - 1, b, bc, ab, tb, tbc, tab);
-        total += n;
-        data += n * 24;
-        n = _make_sphere(data, r, detail - 1, c, ac, bc, tc, tac, tbc);
-        total += n;
-        data += n * 24;
-        n = _make_sphere(data, r, detail - 1, ab, bc, ac, tab, tbc, tac);
-        total += n;
-        data += n * 24;
-        return total;
+        ab[i] = (a[i] + b[i]) / 2;
+        ac[i] = (a[i] + c[i]) / 2;
+        bc[i] = (b[i] + c[i]) / 2;
     }
+    matrix::normalize(ab + 0, ab + 1, ab + 2);
+    matrix::normalize(ac + 0, ac + 1, ac + 2);
+    matrix::normalize(bc + 0, bc + 1, bc + 2);
+    float tab[2], tac[2], tbc[2];
+    tab[0] = 0.f;
+    tab[1] = 1.f - SDL_acosf(ab[1]) / matrix::MAT_PI_VAL;
+    tac[0] = 0.f;
+    tac[1] = 1.f - SDL_acosf(ac[1]) / matrix::MAT_PI_VAL;
+    tbc[0] = 0.f;
+    tbc[1] = 1.f - SDL_acosf(bc[1]) / matrix::MAT_PI_VAL;
+    int total = 0;
+    auto n{_make_sphere(data, r, detail - 1, a, ab, ac, ta, tab, tac)};
+    total += n;
+    data += n * 24;
+    n = _make_sphere(data, r, detail - 1, b, bc, ab, tb, tbc, tab);
+    total += n;
+    data += n * 24;
+    n = _make_sphere(data, r, detail - 1, c, ac, bc, tc, tac, tbc);
+    total += n;
+    data += n * 24;
+    n = _make_sphere(data, r, detail - 1, ab, bc, ac, tab, tbc, tac);
+    total += n;
+    return total;
 }
 
-void geometries::make_sphere(float *data, float r, int detail) noexcept
+void geometries::make_sphere(float* data, const float r, const int detail) noexcept
 {
     // detail, triangles, floats
     // 0, 8, 192
@@ -409,37 +418,42 @@ void geometries::make_sphere(float *data, float r, int detail) noexcept
     // 6, 32768, 786432
     // 7, 131072, 3145728
     static int indices[8][3] = {
-        {4, 3, 0}, {1, 4, 0}, {3, 4, 5}, {4, 1, 5}, {0, 3, 2}, {0, 2, 1}, {5, 2, 3}, {5, 1, 2}};
+        {4, 3, 0}, {1, 4, 0}, {3, 4, 5}, {4, 1, 5}, {0, 3, 2}, {0, 2, 1}, {5, 2, 3}, {5, 1, 2}
+    };
     static float positions[6][3] = {
-        {0, 0, -1}, {1, 0, 0}, {0, -1, 0}, {-1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        {0, 0, -1}, {1, 0, 0}, {0, -1, 0}, {-1, 0, 0}, {0, 1, 0}, {0, 0, 1}
+    };
     static float uvs[6][3] = {
-        {0, 0.5}, {0, 0.5}, {0, 0}, {0, 0.5}, {0, 1}, {0, 0.5}};
-    for (int i = 0; i < 8; i++)
+        {0, 0.5}, {0, 0.5}, {0, 0}, {0, 0.5}, {0, 1}, {0, 0.5}
+    };
+    for (const auto& indx : indices)
     {
-        int n = _make_sphere(
+        const int n = _make_sphere(
             data, r, detail,
-            positions[indices[i][0]],
-            positions[indices[i][1]],
-            positions[indices[i][2]],
-            uvs[indices[i][0]],
-            uvs[indices[i][1]],
-            uvs[indices[i][2]]);
+            positions[indx[0]],
+            positions[indx[1]],
+            positions[indx[2]],
+            uvs[indx[0]],
+            uvs[indx[1]],
+            uvs[indx[2]]);
         data += n * 24;
     }
 }
 
-void geometries::create_voxel_world(const std::function<void(craft_map *, int, int, int, int)> &setter,
-                                    craft_map *m, const int p, const int q, const int chunk_size,
-                                    float player_x, float player_z,
-                                    float flatten_radius,
-                                    const heightmap *constrained, const bool include_decorations) noexcept
+void geometries::create_voxel_world(const std::function<void(craft_map*, int, int, int, int)>& setter,
+                                    craft_map* m, const int p, const int q, const int chunk_size,
+                                    const float player_x, const float player_z,
+                                    const float flatten_radius,
+                                    const heightmap* constrained, const bool include_decorations,
+                                    const bool include_clouds) noexcept
 {
     // The maze runtime is a shared singleton, so chunk workers must not enter it concurrently.
     static std::mutex maze_runtime_mutex;
+    if (!constrained)
     {
         const auto size = std::to_string(chunk_size);
         const std::string args = "-r " + size + " -c " + size + " -a dfs -d [0:-1]";
-        std::lock_guard<std::mutex> lock(maze_runtime_mutex);
+        std::lock_guard lock(maze_runtime_mutex);
         static_cast<void>(mazes::runtime_app::instance()->apply(args));
     }
 
@@ -490,7 +504,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
                 }
 
                 // Keep constrained heightmaps bounded while preserving the voxel-cloud sky layer.
-                for (int y = 64; include_decorations && y < 72; ++y)
+                for (int y = 64; include_decorations && include_clouds && y < 72; ++y)
                 {
                     if (simplex3(static_cast<float>(x) * 0.01f, static_cast<float>(y) * 0.1f,
                                  static_cast<float>(z) * 0.01f, 8, 0.5f, 2.0f) > 0.75f)
@@ -527,7 +541,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
                                      4, 0.5f, 2.f);
             const float g = simplex2(static_cast<float>(-x) * 0.01f, static_cast<float>(-z) * 0.01f,
                                      2, 0.9f, 2.f);
-            const int mh = g * 32 + 16;
+            const auto mh = g * 32.f + 16.f;
             auto h = static_cast<int>(f * static_cast<float>(mh));
             int w = 1;
             if (constexpr int t = 12; h <= t)
@@ -540,7 +554,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
             if (should_flatten)
             {
                 h = 12; // Flatten to water level
-                w = 1;  // Grass terrain
+                w = 1; // Grass terrain
             }
 
             // sand and grass terrain
@@ -571,7 +585,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
                                                     4,
                                                     0.8f,
                                                     2.0f) *
-                                               7.f;
+                        7.f;
 
                     setter(m, x, h, z, static_cast<int>(w1 * static_cast<float>(flag)));
                 }
@@ -592,7 +606,7 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
                             for (int oz = -3; oz <= 3; oz++)
                             {
                                 const int d = (ox * ox) + (oz * oz) +
-                                              (y - (h + 4)) * (y - (h + 4));
+                                    (y - (h + 4)) * (y - (h + 4));
                                 if (d < 11)
                                 {
                                     setter(m, x + ox, y, z + oz, 15);
@@ -610,12 +624,12 @@ void geometries::create_voxel_world(const std::function<void(craft_map *, int, i
             for (int y = 64; y < 72; y++)
             {
                 if (simplex3(
-                        static_cast<float>(x) * 0.01f,
-                        static_cast<float>(y) * 0.1f,
-                        static_cast<float>(z) * 0.01f,
-                        8,
-                        0.5f,
-                        2.0f) > 0.75f)
+                    static_cast<float>(x) * 0.01f,
+                    static_cast<float>(y) * 0.1f,
+                    static_cast<float>(z) * 0.01f,
+                    8,
+                    0.5f,
+                    2.0f) > 0.75f)
                 {
                     setter(m, x, y, z, 16 * flag);
                 }

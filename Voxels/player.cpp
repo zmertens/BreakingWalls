@@ -886,6 +886,11 @@ void player::start_async_artifact_export() noexcept
     m_exporter.start_async(std::move(blocks));
 }
 
+bool player::is_artifact_export_running() const noexcept
+{
+    return m_exporter.is_running();
+}
+
 bool player::is_artifact_export_ready() const noexcept
 {
     return m_exporter.is_ready();

@@ -272,10 +272,10 @@ bool craft::run(mazes::randomizer &rng) const noexcept
     SDL_Log("%s\n", maze("--rows=8 --columns=8 --algo=dfs -d[0:7]").c_str());
 
     // LOCAL VARIABLES
-    const auto perf_frequency = static_cast<double>(SDL_GetPerformanceFrequency());
+    const auto perf_frequency = static_cast<float>(SDL_GetPerformanceFrequency());
     auto previous = SDL_GetPerformanceCounter();
     auto last_commit = SDL_GetPerformanceCounter();
-    double time_step = 0.0, accumulator = 0.0;
+    float time_step = 0.0f, accumulator = 0.0f;
 
     rng.seed(previous);
 
@@ -290,11 +290,11 @@ bool craft::run(mazes::randomizer &rng) const noexcept
 #endif
     {
         // FRAME RATE
-        static constexpr auto FIXED_TIME_STEP = 1000.0 / 60.0;
+        static constexpr auto FIXED_TIME_STEP = 1000.0f / 60.0f;
         const auto current = SDL_GetPerformanceCounter();
-        const auto elapsed = std::clamp((static_cast<double>(current - previous) * 1000.0) / perf_frequency,
-                                        0.0,
-                                        50.0);
+        const auto elapsed = std::clamp(static_cast<float>(current - previous) * 1000.0f / perf_frequency,
+                                        0.0f,
+                                        50.0f);
         previous = current;
         accumulator += elapsed;
 
@@ -302,7 +302,7 @@ bool craft::run(mazes::randomizer &rng) const noexcept
 
         // FLUSH DATABASE
         static constexpr auto COMMIT_INTERVAL = 5000u;
-        const auto commit_elapsed = static_cast<double>(current - last_commit) * 1000.0 / perf_frequency;
+        const auto commit_elapsed = static_cast<float>(current - last_commit) * 1000.0f / perf_frequency;
         if (commit_elapsed > COMMIT_INTERVAL)
         {
             app->world_db.commit();
@@ -319,7 +319,7 @@ bool craft::run(mazes::randomizer &rng) const noexcept
 
         app->render(elapsed);
 
-        time_step = time_step >= 1000.0 ? 0.0 : time_step;
+        time_step = time_step >= 1000.0f ? 0.0f : time_step;
     } // EVENT LOOP
 
 #if defined(__EMSCRIPTEN__)
@@ -392,45 +392,49 @@ void craft::reset_download_flag() const noexcept
 void craft::begin_export() const noexcept
 {
     // Kick off the async OBJ-generation worker; safe to call from JS event handler.
-    // this->crafting_impl->active_player.start_async_artifact_export();
+    if (this->crafting_impl)
+    {
+        this->crafting_impl->active_player.start_async_artifact_export();
+    }
 }
 
 bool craft::is_export_ready() const noexcept
 {
     // Non-blocking poll: returns true once the background OBJ worker has finished.
-    // return this->crafting_impl->active_player.is_artifact_export_ready();
-    return false;
+    return this->crafting_impl &&
+           this->crafting_impl->active_player.is_artifact_export_ready();
 }
 
 std::string craft::get_export() noexcept
 {
     // Retrieve the finished OBJ string; empty if called before is_export_ready().
-    // const std::string result = this->crafting_impl->active_player.get_artifact_export_result();
-    // // Mark download flag so legacy is_download_ready() path is also satisfied.
-    // if (!result.empty() && !this->crafting_impl->artifact_exporters.is_empty())
-    // {
-    //     this->crafting_impl->artifact_exporters.get(ArtifactIdentifier::WORLD_OBJ_1).set_download_ready(true);
-    // }
-    // return result;
-    return "";
+    if (!this->crafting_impl)
+    {
+        return "";
+    }
+    const std::string result = this->crafting_impl->active_player.get_artifact_export_result();
+    // Mark download flag so legacy is_download_ready() path is also satisfied.
+    if (!result.empty() && !this->crafting_impl->artifact_exporters.is_empty())
+    {
+        this->crafting_impl->artifact_exporters.get(ArtifactIdentifier::WORLD_OBJ_1).set_download_ready(true);
+    }
+    return result;
 }
 
 std::string craft::get_export_status() const noexcept
 {
     // Returns a plain string the JS layer can show in a status overlay.
-    // "idle"    – no export requested yet
-    // "running" – worker thread active
-    // "ready"   – result available, call get_export()
-    // if (this->crafting_impl->active_player.is_artifact_export_ready())
-    // {
-    //     return "ready";
-    // }
-    // Check whether a future is in-flight (valid but not yet ready).
-    // We reuse is_artifact_export_ready() for the ready check and infer running
-    // from the download flag being false and an export having been requested.
-    if (this->is_download_ready() /* && !this->crafting_impl->active_player.is_artifact_export_ready() */)
+    if (!this->crafting_impl)
+    {
+        return "idle";
+    }
+    if (this->is_export_ready())
     {
         return "ready";
+    }
+    if (this->crafting_impl->active_player.is_artifact_export_running())
+    {
+        return "running";
     }
     return "idle";
 }

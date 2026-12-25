@@ -75,7 +75,7 @@ public:
     virtual bool handle_event(SDL_Event &event) noexcept = 0;
 
 protected:
-    [[nodiscard]] bool draw_menu_button() const noexcept;
+    [[nodiscard]] bool draw_menu_button(const editor_world *editor) const noexcept;
     void request_stack_push(StateIdentifier state_id) const;
     void request_stack_pop() const;
     void request_stack_clear() const;
@@ -174,9 +174,11 @@ public:
     [[nodiscard]] editor_world *editor() noexcept { return current_editor_world ? &*current_editor_world : nullptr; }
 
 private:
+    [[nodiscard]] bool activate_world() noexcept;
     float m_boink_cooldown_ms{0.0f};
     player &active_player;
     std::optional<editor_world> current_editor_world;
+    bool world_activation_failed{false};
 };
 
 class menu_state : public state

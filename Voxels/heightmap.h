@@ -50,6 +50,7 @@ struct maze_field
     /// Raster position (cell units) at a fractional distance along the solution path, linearly interpolated
     /// between the two path cells that bracket it.
     [[nodiscard]] std::array<float, 2> path_position(float distance_along) const noexcept;
+    [[nodiscard]] static maze_field from_walls(int width, int height, std::vector<std::uint8_t> walls);
 };
 
 /// A constrained (island style) square height field. Elevation is normalized to [0, 1].
@@ -87,7 +88,7 @@ struct heightmap_params
 };
 
 /// Generates a maze with MazeBuilder and computes its distance field; empty on failure.
-[[nodiscard]] maze_field make_maze_field(const mazes::configurator &maze);
+[[nodiscard]] maze_field make_maze_field(const mazes::configurator &maze, int seed);
 
 /// Writes a grayscale (PGM) maze image under the system temp directory; walls are white.
 [[nodiscard]] std::filesystem::path write_maze_image(const maze_field &maze, int side);
@@ -148,7 +149,7 @@ public:
     /// Generates, stores, and selects a new heightmap.
     std::shared_ptr<const heightmap> add(const heightmap_params &params, db_manager *db);
     void select(std::size_t index);
-    void remove(std::size_t index, db_manager *db);
+    [[nodiscard]] bool remove(std::size_t index, db_manager *db);
 
     [[nodiscard]] const std::vector<entry> &entries() const noexcept { return m_entries; }
     [[nodiscard]] std::size_t selected() const noexcept { return m_selected; }

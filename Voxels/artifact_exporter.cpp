@@ -37,7 +37,8 @@ std::string artifact_exporter::blocks_to_wavefront_obj(
         if (w == 0)
             continue;
         if (++processed_blocks % 10000 == 0)
-            SDL_Log("OBJ export progress: %d / %zu blocks\n", processed_blocks, blocks.size());
+            SDL_Log("OBJ export progress: %d / %llu blocks\n", processed_blocks,
+                    static_cast<unsigned long long>(blocks.size()));
 
         for (int v = 0; v < 8; ++v)
         {
@@ -54,14 +55,16 @@ std::string artifact_exporter::blocks_to_wavefront_obj(
         vertex_count += 8;
     }
 
-    SDL_Log("Generated OBJ with %d blocks in %lu ms\n",
-            processed_blocks, SDL_GetTicks() - start_time);
+    SDL_Log("Generated OBJ with %d blocks in %llu ms\n",
+            processed_blocks,
+            static_cast<unsigned long long>(SDL_GetTicks() - start_time));
     return result.str();
 }
 
 void artifact_exporter::start_async(std::vector<std::tuple<int, int, int, int>> blocks) noexcept
 {
     m_cached.clear();
+    m_result_cached = false;
     m_future = std::async(std::launch::async,
                           [b = std::move(blocks)]() -> std::string
                           { return blocks_to_wavefront_obj(b); });
@@ -69,18 +72,21 @@ void artifact_exporter::start_async(std::vector<std::tuple<int, int, int, int>> 
 
 bool artifact_exporter::is_ready() const noexcept
 {
-    return m_future.valid() &&
-           m_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    return m_result_cached ||
+           (m_future.valid() &&
+            m_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
 }
 
 std::string artifact_exporter::get_result() noexcept
 {
     if (!is_ready())
         return "";
-    if (m_cached.empty())
+    if (!m_result_cached)
     {
         m_cached = m_future.get();
-        SDL_Log("Async export complete: %zu bytes\n", m_cached.size());
+        m_result_cached = true;
+        SDL_Log("Async export complete: %llu bytes\n",
+                static_cast<unsigned long long>(m_cached.size()));
     }
     return m_cached;
 }
