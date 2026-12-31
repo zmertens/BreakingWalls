@@ -446,5 +446,5 @@ std::string craft::maze(const std::string &args) const noexcept
 
 std::string craft::get_version() const noexcept
 {
-    return mazes::buildinfo::VERSION + " - " + mazes::buildinfo::COMMIT_SHA;
+    return std::string{mazes::buildinfo::VERSION} + " - " + std::string{mazes::buildinfo::COMMIT_SHA};
 }
