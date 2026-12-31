@@ -122,7 +122,7 @@ FetchContent_MakeAvailable(SFML)
 
 # Get MazeBuilder
 set(MAZE_BUILDER_BUILD_SHARED OFF CACHE BOOL "Build MazeBuilder as a shared library")
-FetchContent_Declare(MazeBuilder GIT_REPOSITORY https://github.com/zmertens/MazeBuilder.git GIT_TAG v8.8.13)
+FetchContent_Declare(MazeBuilder GIT_REPOSITORY https://github.com/zmertens/MazeBuilder.git GIT_TAG v8.13.329)
 FetchContent_MakeAvailable(MazeBuilder)
 
 # Get box3d
